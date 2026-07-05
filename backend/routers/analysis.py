@@ -1,0 +1,558 @@
+"""
+Analysis router - AI-powered product evaluation with scoring dimensions,
+web search enrichment, and automated decision creation.
+"""
+
+import os
+import json
+import logging
+from datetime import datetime, timedelta
+from typing import Optional
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+from database import get_db
+from models import ProductAnalysis, Decision, Product, Category, Sale, Inventory
+from services.llm import chat_completion, get_client
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+# ─── Schemas ────────────────────────────────────────────────
+
+class AnalysisCreate(BaseModel):
+    productName: str
+    category: Optional[str] = ""
+    quantity: Optional[int] = 0
+    unitPrice: Optional[float] = 0
+    type: Optional[str] = None  # "trend_evaluation" or None (default order analysis)
+
+
+# ─── Helpers ────────────────────────────────────────────────
+
+def _safe_json_parse(text: str) -> dict | list:
+    """Safely parse a JSON string, returning empty dict on failure."""
+    try:
+        return json.loads(text) if text else {}
+    except (json.JSONDecodeError, TypeError):
+        return {}
+
+
+async def _gather_db_context(db: Session, category: str, product_name: str) -> dict:
+    """Gather contextual data from the database for the analysis prompt.
+
+    Collects: category performance (last 6 months), average price in category,
+    seasonal data, inventory status, and recent decisions.
+    """
+    six_months_ago = datetime.utcnow() - timedelta(days=180)
+
+    # Category performance: total revenue and quantity sold in the last 6 months
+    category_sales = (
+        db.query(
+            func.sum(Sale.revenue).label("totalRevenue"),
+            func.sum(Sale.quantity).label("totalQuantity"),
+            func.count(Sale.id).label("orderCount"),
+        )
+        .join(Product, Sale.productId == Product.id)
+        .join(Category, Product.categoryId == Category.id)
+        .filter(Category.name == category, Sale.saleDate >= six_months_ago)
+        .first()
+    )
+
+    # Average price in the category
+    avg_price = (
+        db.query(func.avg(Product.price))
+        .join(Category, Product.categoryId == Category.id)
+        .filter(Category.name == category)
+        .scalar()
+    ) or 0
+
+    # Seasonal data: sales per season in the last 6 months
+    seasonal_data = (
+        db.query(Sale.season, func.sum(Sale.revenue).label("revenue"), func.sum(Sale.quantity).label("quantity"))
+        .join(Product, Sale.productId == Product.id)
+        .join(Category, Product.categoryId == Category.id)
+        .filter(Category.name == category, Sale.saleDate >= six_months_ago)
+        .group_by(Sale.season)
+        .all()
+    )
+
+    # Current inventory status for products in the same category
+    inventory_status = (
+        db.query(Product.name, Inventory.quantity, Inventory.minThreshold)
+        .join(Inventory, Product.id == Inventory.productId)
+        .join(Category, Product.categoryId == Category.id)
+        .filter(Category.name == category)
+        .all()
+    )
+
+    # Recent decisions related to this product or category
+    recent_decisions = (
+        db.query(Decision)
+        .filter(
+            (Decision.productName == product_name) | (Decision.productName.contains(category))
+        )
+        .order_by(Decision.decisionDate.desc())
+        .limit(5)
+        .all()
+    )
+
+    return {
+        "categoryRevenue": round(category_sales.totalRevenue or 0, 2),
+        "categoryQuantity": int(category_sales.totalQuantity or 0),
+        "categoryOrderCount": int(category_sales.orderCount or 0),
+        "avgPrice": round(float(avg_price), 2),
+        "seasonalData": [
+            {"season": s.season, "revenue": round(s.revenue or 0, 2), "quantity": int(s.quantity or 0)}
+            for s in seasonal_data
+        ],
+        "inventoryStatus": [
+            {"productName": p.name, "quantity": p.quantity, "minThreshold": p.minThreshold}
+            for p in inventory_status
+        ],
+        "recentDecisions": [
+            {
+                "type": d.decisionType,
+                "product": d.productName,
+                "reasoning": d.reasoning[:200] if d.reasoning else "",
+                "confidence": d.confidence,
+            }
+            for d in recent_decisions
+        ],
+    }
+
+
+async def _web_search(product_name: str) -> list[dict]:
+    """Search the web for product information using Tavily API.
+
+    Returns list of search result dicts with title and content fields.
+    Returns empty list if TAVILY_API_KEY is not set or on error.
+    """
+    api_key = os.getenv("TAVILY_API_KEY")
+    if not api_key:
+        return []
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": api_key,
+                    "query": product_name,
+                    "max_results": 5,
+                },
+            )
+            response.raise_for_status()
+            data = response.json()
+            return data.get("results", [])
+    except Exception as e:
+        logger.warning(f"Tavily web search failed for '{product_name}': {e}")
+        return []
+
+
+async def _summarize_search_results(results: list[dict]) -> str:
+    """Use LLM to summarize web search results in Persian (max 3 sentences).
+
+    Returns the Persian summary string, or empty string on failure.
+    """
+    if not results:
+        return ""
+
+    # Build a concise text from search results
+    snippets = []
+    for r in results[:5]:
+        title = r.get("title", "")
+        content = r.get("content", "")
+        snippets.append(f"- {title}: {content}")
+
+    search_text = "\n".join(snippets)
+
+    summary = await chat_completion(
+        messages=[
+            {
+                "role": "system",
+                "content": "تو یک دستیار تحقیقاتی هستی. نتایج جستجوی وب را در نهایت ۳ جمله به زبان فارسی خلاصه کن.",
+            },
+            {
+                "role": "user",
+                "content": f"نتایج جستجو:\n{search_text}",
+            },
+        ],
+        temperature=0.3,
+        max_tokens=300,
+    )
+
+    return summary or ""
+
+
+def _build_analysis_prompt(
+    product_name: str,
+    category: str,
+    quantity: int,
+    unit_price: float,
+    db_context: dict,
+    web_summary: str,
+) -> list[dict]:
+    """Build the detailed Persian prompt for LLM analysis.
+
+    Asks for JSON output with all scoring dimensions, recommendation,
+    risk factors, opportunities, and financial estimates.
+    """
+    # Serialize the DB context for the prompt
+    context_str = json.dumps(db_context, ensure_ascii=False, indent=2)
+
+    web_section = ""
+    if web_summary:
+        web_section = f"\n\nاطلاعات جستجوی وب:\n{web_summary}"
+
+    return [
+        {
+            "role": "system",
+            "content": (
+                "تو یک تحلیلگر حرفه‌ای محصولات هستی. بر اساس اطلاعات ارائه شده، "
+                "تحلیل جامعی به زبان فارسی ارائه بده. پاسخ خود را حتماً به صورت JSON معتبر برگردان."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"تحلیل محصول: {product_name}\n"
+                f"دسته‌بندی: {category}\n"
+                f"تعداد درخواستی: {quantity}\n"
+                f"قیمت واحد: {unit_price}\n\n"
+                f"اطلاعات پایگاه داده (۶ ماه اخیر):\n{context_str}"
+                f"{web_section}\n\n"
+                "پاسخ را دقیقاً در فرمت JSON زیر برگردان (فقط JSON، بدون متن اضافی):\n"
+                "{\n"
+                '  "riskScore": <number 0-100>,\n'
+                '  "trendScore": <number 0-100>,\n'
+                '  "profitabilityScore": <number 0-100>,\n'
+                '  "demandScore": <number 0-100>,\n'
+                '  "seasonalFitScore": <number 0-100>,\n'
+                '  "overallScore": <number 0-100>,\n'
+                '  "recommendation": "<approve یا reject یا review>",\n'
+                '  "reasoning": "<دلیل تحلیل به فارسی>",\n'
+                '  "riskFactors": ["<عامل ریسک ۱>", "<عامل ریسک ۲>"],\n'
+                '  "opportunities": ["<فرصت ۱>", "<فرصت ۲>"],\n'
+                '  "suggestedQuantity": <number>,\n'
+                '  "estimatedMonthlyRevenue": <number>,\n'
+                '  "breakEvenMonths": <number>,\n'
+                '  "marketInsight": "<بینش بازار به فارسی>"\n'
+                "}"
+            ),
+        },
+    ]
+
+
+def _fallback_scoring(quantity: int, unit_price: float) -> dict:
+    """Generate fallback analysis scores when LLM is not available.
+
+    Uses a base score of 55 plus a seasonal bonus of 10.
+    Returns a dict matching the expected LLM JSON output structure.
+    """
+    base_score = 55
+    seasonal_bonus = 10
+    overall = base_score + seasonal_bonus
+
+    # Determine recommendation based on overall score
+    if overall >= 70:
+        recommendation = "approve"
+    elif overall >= 50:
+        recommendation = "review"
+    else:
+        recommendation = "reject"
+
+    estimated_revenue = quantity * unit_price
+    break_even = round(estimated_revenue / (unit_price * quantity * 0.3), 1) if unit_price > 0 else 0
+
+    return {
+        "riskScore": float(100 - overall),
+        "trendScore": float(base_score),
+        "profitabilityScore": float(base_score + 5),
+        "demandScore": float(base_score),
+        "seasonalFitScore": float(base_score + seasonal_bonus),
+        "overallScore": float(overall),
+        "recommendation": recommendation,
+        "reasoning": "تحلیل خودکار - سرویس هوش مصنوعی در دسترس نیست. امتیاز پایه با افزودن امتیاز فصلی محاسبه شده است.",
+        "riskFactors": ["عدم دسترسی به تحلیل هوش مصنوعی", "داده‌های بازار ناقص"],
+        "opportunities": ["بازار بالقوه موجود", "امتیاز فصلی مناسب"],
+        "suggestedQuantity": quantity,
+        "estimatedMonthlyRevenue": round(estimated_revenue, 2),
+        "breakEvenMonths": break_even,
+        "marketInsight": "تحلیل خودکار بدون دسترسی به داده‌های زنده بازار انجام شده است.",
+    }
+
+
+def _parse_llm_response(response_text: str, fallback: dict) -> dict:
+    """Parse the LLM JSON response, falling back to defaults on any failure.
+
+    Handles cases where the LLM wraps JSON in markdown code blocks
+    or returns malformed content.
+    """
+    if not response_text:
+        return fallback
+
+    # Strip markdown code block markers if present
+    cleaned = response_text.strip()
+    if cleaned.startswith("```"):
+        # Remove opening line (e.g. ```json) and closing ```
+        lines = cleaned.split("\n")
+        lines = [l for l in lines if not l.strip().startswith("```")]
+        cleaned = "\n".join(lines).strip()
+
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        logger.warning("Failed to parse LLM analysis JSON, using fallback")
+        return fallback
+
+    # Ensure all required fields exist with sensible defaults
+    defaults = {
+        "riskScore": 50,
+        "trendScore": 50,
+        "profitabilityScore": 50,
+        "demandScore": 50,
+        "seasonalFitScore": 50,
+        "overallScore": 50,
+        "recommendation": "review",
+        "reasoning": "",
+        "riskFactors": [],
+        "opportunities": [],
+        "suggestedQuantity": 0,
+        "estimatedMonthlyRevenue": 0,
+        "breakEvenMonths": 0,
+        "marketInsight": "",
+    }
+    for key, default in defaults.items():
+        if key not in parsed:
+            parsed[key] = default
+
+    # Validate recommendation value
+    if parsed["recommendation"] not in ("approve", "reject", "review"):
+        parsed["recommendation"] = "review"
+
+    return parsed
+
+
+# ─── Endpoints ──────────────────────────────────────────────
+
+@router.get("/analysis")
+def list_analyses(db: Session = Depends(get_db)):
+    """List the 20 most recent product analyses.
+
+    Returns a summary array with: id, productName, category, quantity,
+    overallScore, recommendation, and createdAt.
+    """
+    analyses = (
+        db.query(
+            ProductAnalysis.id,
+            ProductAnalysis.productName,
+            ProductAnalysis.category,
+            ProductAnalysis.quantity,
+            ProductAnalysis.overallScore,
+            ProductAnalysis.recommendation,
+            ProductAnalysis.createdAt,
+        )
+        .order_by(ProductAnalysis.createdAt.desc())
+        .limit(20)
+        .all()
+    )
+
+    return [
+        {
+            "id": a.id,
+            "productName": a.productName,
+            "category": a.category,
+            "quantity": a.quantity,
+            "overallScore": a.overallScore,
+            "recommendation": a.recommendation,
+            "createdAt": a.createdAt.isoformat() if a.createdAt else None,
+        }
+        for a in analyses
+    ]
+
+
+@router.get("/analysis/{analysis_id}")
+def get_analysis(analysis_id: int, db: Session = Depends(get_db)):
+    """Get a single product analysis by ID with full data.
+
+    Includes all scoring dimensions, reasoning, and parsed JSON fields
+    for marketData, financialData, and competitorData.
+    """
+    analysis = db.query(ProductAnalysis).filter(ProductAnalysis.id == analysis_id).first()
+    if not analysis:
+        raise HTTPException(status_code=404, detail="تحلیل یافت نشد")
+
+    return {
+        "id": analysis.id,
+        "productName": analysis.productName,
+        "category": analysis.category,
+        "quantity": analysis.quantity,
+        "unitPrice": analysis.unitPrice,
+        "riskScore": analysis.riskScore,
+        "trendScore": analysis.trendScore,
+        "profitabilityScore": analysis.profitabilityScore,
+        "demandScore": analysis.demandScore,
+        "seasonalFitScore": analysis.seasonalFitScore,
+        "overallScore": analysis.overallScore,
+        "recommendation": analysis.recommendation,
+        "reasoning": analysis.reasoning,
+        "marketData": _safe_json_parse(analysis.marketData),
+        "financialData": _safe_json_parse(analysis.financialData),
+        "competitorData": _safe_json_parse(analysis.competitorData),
+        "createdAt": analysis.createdAt.isoformat() if analysis.createdAt else None,
+    }
+
+
+@router.post("/analysis")
+async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
+    """Create a new product analysis with AI-powered scoring.
+
+    Flow:
+    1. Gather database context (category performance, prices, inventory, decisions)
+    2. Optionally enrich with web search via Tavily
+    3. Optionally summarize web results via LLM in Persian
+    4. Run LLM analysis with a detailed Persian prompt for JSON scoring
+    5. Fall back to base scoring if LLM is unavailable
+    6. Persist ProductAnalysis record
+    7. Auto-create a Decision if recommendation is 'approve'
+    8. Return simplified format for trend_evaluation, full format otherwise
+    """
+    product_name = body.productName
+    category = body.category or ""
+    quantity = body.quantity or 0
+    unit_price = body.unitPrice or 0
+    is_trend = body.type == "trend_evaluation"
+
+    # Step a: Gather database context
+    db_context = await _gather_db_context(db, category, product_name)
+
+    # Steps b & c: Web search and optional LLM summarization
+    web_summary = ""
+    search_results = await _web_search(product_name)
+    if search_results:
+        llm_available = get_client() is not None
+        if llm_available:
+            web_summary = await _summarize_search_results(search_results)
+
+    # Step d: Call LLM for analysis
+    llm_available = get_client() is not None
+    fallback = _fallback_scoring(quantity, unit_price)
+
+    if llm_available:
+        prompt = _build_analysis_prompt(
+            product_name, category, quantity, unit_price, db_context, web_summary
+        )
+        llm_response = await chat_completion(
+            messages=prompt,
+            temperature=0.4,
+            max_tokens=2048,
+        )
+        scores = _parse_llm_response(llm_response, fallback)
+    else:
+        # Step e: Use fallback scoring
+        scores = fallback
+
+    # Build JSON data fields for storage
+    market_data = json.dumps({
+        "categoryPerformance": {
+            "revenue": db_context["categoryRevenue"],
+            "quantity": db_context["categoryQuantity"],
+            "orderCount": db_context["categoryOrderCount"],
+        },
+        "seasonalData": db_context["seasonalData"],
+        "webSearchSummary": web_summary,
+        "searchResultsCount": len(search_results),
+    }, ensure_ascii=False)
+
+    financial_data = json.dumps({
+        "avgCategoryPrice": db_context["avgPrice"],
+        "suggestedQuantity": scores.get("suggestedQuantity", quantity),
+        "estimatedMonthlyRevenue": scores.get("estimatedMonthlyRevenue", 0),
+        "breakEvenMonths": scores.get("breakEvenMonths", 0),
+        "requestedQuantity": quantity,
+        "requestedUnitPrice": unit_price,
+    }, ensure_ascii=False)
+
+    competitor_data = json.dumps({
+        "inventoryStatus": db_context["inventoryStatus"],
+        "recentDecisions": db_context["recentDecisions"],
+    }, ensure_ascii=False)
+
+    # Step f: Save ProductAnalysis to database
+    analysis = ProductAnalysis(
+        productName=product_name,
+        category=category,
+        quantity=quantity,
+        unitPrice=unit_price,
+        riskScore=scores["riskScore"],
+        trendScore=scores["trendScore"],
+        profitabilityScore=scores["profitabilityScore"],
+        demandScore=scores["demandScore"],
+        seasonalFitScore=scores["seasonalFitScore"],
+        overallScore=scores["overallScore"],
+        recommendation=scores["recommendation"],
+        reasoning=scores["reasoning"],
+        marketData=market_data,
+        financialData=financial_data,
+        competitorData=competitorData,
+        createdAt=datetime.utcnow(),
+    )
+    db.add(analysis)
+    db.commit()
+    db.refresh(analysis)
+
+    # Step g: If recommendation is "approve", also create a Decision record
+    if scores["recommendation"] == "approve":
+        decision = Decision(
+            decisionType="analysis_approve",
+            productName=product_name,
+            reasoning=scores["reasoning"],
+            confidence=scores["overallScore"] / 100,
+            decisionDate=datetime.utcnow(),
+        )
+        db.add(decision)
+        db.commit()
+
+    # Step h & i: Return simplified format for trend_evaluation, full format otherwise
+    if is_trend:
+        return {
+            "overallScore": scores["overallScore"],
+            "recommendation": scores["recommendation"],
+            "analysis": scores["reasoning"],
+            "estimatedDemand": scores.get("suggestedQuantity", 0),
+            "competition": ", ".join(scores.get("riskFactors", [])[:3]),
+            "entryStrategy": scores.get("marketInsight", ""),
+        }
+
+    return {
+        "id": analysis.id,
+        "productName": analysis.productName,
+        "category": analysis.category,
+        "quantity": analysis.quantity,
+        "unitPrice": analysis.unitPrice,
+        "riskScore": analysis.riskScore,
+        "trendScore": analysis.trendScore,
+        "profitabilityScore": analysis.profitabilityScore,
+        "demandScore": analysis.demandScore,
+        "seasonalFitScore": analysis.seasonalFitScore,
+        "overallScore": analysis.overallScore,
+        "recommendation": analysis.recommendation,
+        "reasoning": analysis.reasoning,
+        "riskFactors": scores.get("riskFactors", []),
+        "opportunities": scores.get("opportunities", []),
+        "suggestedQuantity": scores.get("suggestedQuantity", 0),
+        "estimatedMonthlyRevenue": scores.get("estimatedMonthlyRevenue", 0),
+        "breakEvenMonths": scores.get("breakEvenMonths", 0),
+        "marketInsight": scores.get("marketInsight", ""),
+        "marketData": _safe_json_parse(analysis.marketData),
+        "financialData": _safe_json_parse(analysis.financialData),
+        "competitorData": _safe_json_parse(analysis.competitorData),
+        "createdAt": analysis.createdAt.isoformat() if analysis.createdAt else None,
+    }

@@ -1,16 +1,17 @@
 """
 Orders router - CRUD endpoints for order management.
+Matches the exact API format expected by the React frontend.
 """
 
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Order
 
 router = APIRouter()
 
@@ -19,34 +20,35 @@ router = APIRouter()
 
 class OrderCreate(BaseModel):
     productName: str
+    category: str = ""
     quantity: int
-    unitPrice: float
-    supplier: Optional[str] = ""
-    notes: Optional[str] = ""
+    unit: str = "عدد"
+    unitPrice: float = 0
+    note: str = ""
+    analysisResult: Optional[dict] = None
 
 
 class OrderUpdate(BaseModel):
+    id: str
     status: Optional[str] = None
-    quantity: Optional[int] = None
-    unitPrice: Optional[float] = None
-    supplier: Optional[str] = None
-    notes: Optional[str] = None
 
 
 # ─── Helpers ────────────────────────────────────────────────
 
-def _order_to_dict(order: Order) -> dict:
-    """Convert an Order ORM instance to a plain dict for JSON response."""
+def _order_to_dict(row) -> dict:
+    """Convert a DB row (named tuple or dict) to frontend-expected dict."""
+    d = dict(row._mapping) if hasattr(row, "_mapping") else dict(row)
     return {
-        "id": order.id,
-        "productName": order.productName,
-        "quantity": order.quantity,
-        "unitPrice": order.unitPrice,
-        "status": order.status,
-        "supplier": order.supplier,
-        "notes": order.notes,
-        "createdAt": order.createdAt.isoformat() if order.createdAt else None,
-        "updatedAt": order.updatedAt.isoformat() if order.updatedAt else None,
+        "id": str(d.get("id", "")),
+        "productName": d.get("productName", ""),
+        "category": d.get("category", ""),
+        "quantity": d.get("quantity", 0),
+        "unit": d.get("unit", "عدد"),
+        "unitPrice": d.get("unitPrice", 0),
+        "status": d.get("status", "pending"),
+        "note": d.get("notes", ""),
+        "createdAt": d.get("createdAt", "").isoformat() if d.get("createdAt") else "",
+        "analysis": None,
     }
 
 
@@ -54,64 +56,98 @@ def _order_to_dict(order: Order) -> dict:
 
 @router.get("/orders")
 def list_orders(db: Session = Depends(get_db)):
-    """Return all orders sorted by newest first."""
-    orders = db.query(Order).order_by(Order.createdAt.desc()).all()
-    return [_order_to_dict(o) for o in orders]
+    """Return orders with category info and the list of categories.
+
+    Frontend expects: { orders: [...], categories: string[] }
+    """
+    rows = db.execute(
+        text(
+            """
+            SELECT o.id, o.productName, COALESCE(c.name, '') AS category,
+                   o.quantity, o.unitPrice, o.status, o.notes,
+                   o.createdAt, o.updatedAt
+            FROM "Order" o
+            LEFT JOIN Product p ON p.name = o.productName
+            LEFT JOIN Category c ON c.id = p.categoryId
+            ORDER BY o.createdAt DESC
+            """
+        )
+    ).fetchall()
+
+    orders = []
+    for row in rows:
+        orders.append({
+            "id": str(row.id),
+            "productName": row.productName,
+            "category": row.category,
+            "quantity": row.quantity,
+            "unit": "عدد",
+            "unitPrice": row.unitPrice,
+            "status": row.status,
+            "note": row.notes or "",
+            "createdAt": row.createdAt.isoformat() if row.createdAt else "",
+            "analysis": None,
+        })
+
+    # Get distinct categories
+    cat_rows = db.execute(
+        text("SELECT DISTINCT name FROM Category ORDER BY name")
+    ).fetchall()
+    categories = [r.name for r in cat_rows]
+
+    return {"orders": orders, "categories": categories}
 
 
 @router.post("/orders")
 def create_order(body: OrderCreate, db: Session = Depends(get_db)):
-    """Create a new order with status defaulting to 'pending'."""
+    """Create a new order.
+
+    Frontend sends: productName, category, quantity, unit, unitPrice, note, analysisResult
+    """
     now = datetime.utcnow()
-    order = Order(
-        productName=body.productName,
-        quantity=body.quantity,
-        unitPrice=body.unitPrice,
-        supplier=body.supplier or "",
-        notes=body.notes or "",
-        status="pending",
-        createdAt=now,
-        updatedAt=now,
+    db.execute(
+        text(
+            """
+            INSERT INTO "Order" (productName, quantity, unitPrice, status, supplier, notes, createdAt, updatedAt)
+            VALUES (:pname, :qty, :price, 'pending', '', :notes, :now, :now)
+            """
+        ),
+        {"pname": body.productName, "qty": body.quantity, "price": body.unitPrice,
+         "notes": body.note, "now": now},
     )
-    db.add(order)
     db.commit()
-    db.refresh(order)
-    return _order_to_dict(order)
+
+    return {"success": True}
 
 
-@router.put("/orders/{order_id}")
-def update_order(order_id: int, body: OrderUpdate, db: Session = Depends(get_db)):
-    """Update an existing order. Only provided fields are changed."""
-    order = db.query(Order).filter(Order.id == order_id).first()
-    if not order:
+@router.patch("/orders")
+def update_order_status(body: OrderUpdate, db: Session = Depends(get_db)):
+    """Update order status. Frontend uses PATCH with { id, status }."""
+    if not body.id or not body.status:
+        raise HTTPException(status_code=400, detail="id and status required")
+
+    result = db.execute(
+        text('UPDATE "Order" SET status = :status, updatedAt = :now WHERE id = :oid'),
+        {"status": body.status, "now": datetime.utcnow(), "oid": int(body.id)},
+    )
+    db.commit()
+
+    if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    # Apply only the fields that were explicitly provided
-    if body.status is not None:
-        order.status = body.status
-    if body.quantity is not None:
-        order.quantity = body.quantity
-    if body.unitPrice is not None:
-        order.unitPrice = body.unitPrice
-    if body.supplier is not None:
-        order.supplier = body.supplier
-    if body.notes is not None:
-        order.notes = body.notes
+    return {"success": True}
 
-    order.updatedAt = datetime.utcnow()
 
+@router.delete("/orders")
+def delete_order(id: str = Query(...), db: Session = Depends(get_db)):
+    """Delete an order by ID (query param). Frontend calls DELETE /api/orders?id=X"""
+    result = db.execute(
+        text('DELETE FROM "Order" WHERE id = :oid'),
+        {"oid": int(id)},
+    )
     db.commit()
-    db.refresh(order)
-    return _order_to_dict(order)
 
-
-@router.delete("/orders/{order_id}")
-def delete_order(order_id: int, db: Session = Depends(get_db)):
-    """Delete an order by ID and return a success confirmation."""
-    order = db.query(Order).filter(Order.id == order_id).first()
-    if not order:
+    if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    db.delete(order)
-    db.commit()
     return {"success": True}

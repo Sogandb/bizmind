@@ -27,11 +27,16 @@ router = APIRouter()
 # ─── Schemas ────────────────────────────────────────────────
 
 class AnalysisCreate(BaseModel):
-    productName: str
+    productName: Optional[str] = None  # camelCase (orders panel)
+    product_name: Optional[str] = None  # snake_case (trend panel)
     category: Optional[str] = ""
     quantity: Optional[int] = 0
     unitPrice: Optional[float] = 0
     type: Optional[str] = None  # "trend_evaluation" or None (default order analysis)
+
+    def get_product_name(self) -> str:
+        """Return whichever field name was provided."""
+        return self.product_name or self.productName or ""
 
 
 # ─── Helpers ────────────────────────────────────────────────
@@ -424,7 +429,7 @@ async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
     7. Auto-create a Decision if recommendation is 'approve'
     8. Return simplified format for trend_evaluation, full format otherwise
     """
-    product_name = body.productName
+    product_name = body.get_product_name()
     category = body.category or ""
     quantity = body.quantity or 0
     unit_price = body.unitPrice or 0

@@ -56,8 +56,15 @@ SUMMARIZE_AT = 15  # summarize when exceeding this
 
 # ─── Request/Response Models ──────────────────────────────
 
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
 class ChatRequest(BaseModel):
-    message: str
+    messages: list[ChatMessage] = []
+    # Also support single message format for compatibility
+    message: Optional[str] = None
     conversationId: str = "default"
 
 
@@ -401,6 +408,22 @@ SYSTEM_PROMPT = """تو BizMind هستی — دستیار هوشمند فروش�
 async def chat_stream(request: Request, body: ChatRequest):
     """Main chat streaming generator - implements the full 10-phase pipeline."""
 
+    # Extract the user message and conversation history from request
+    if body.messages:
+        # Frontend sends: { messages: [{role, content}, ...] }
+        # Last message is the user's new message
+        provided_messages = [m.dict() for m in body.messages]
+        user_message = provided_messages[-1]["content"] if provided_messages else ""
+        # Use all but the last as history (frontend already manages memory)
+        history_from_frontend = provided_messages[:-1]
+    elif body.message:
+        # Fallback: single message format
+        user_message = body.message
+        history_from_frontend = []
+    else:
+        yield sse_event("error", {"message": "پیام خالی است"})
+        return
+
     # Phase 1: Rate limiting
     client_ip = request.client.host if request.client else "unknown"
     if not check_rate_limit(client_ip):
@@ -408,7 +431,7 @@ async def chat_stream(request: Request, body: ChatRequest):
         return
 
     # Phase 2: Input guardrails
-    guardrail_error = check_guardrails(body.message)
+    guardrail_error = check_guardrails(user_message)
     if guardrail_error:
         yield sse_event("error", {"message": guardrail_error})
         return
@@ -421,13 +444,9 @@ async def chat_stream(request: Request, body: ChatRequest):
         store_context = get_store_context(db)
         current_date = datetime.now().strftime("%Y/%m/%d %H:%M")
 
-        # Phase 4: Conversation memory
-        await maybe_summarize(body.conversationId)
-        history = get_messages(body.conversationId)
-        add_message(body.conversationId, "user", body.message)
-
+        # Phase 4: Use frontend-provided history (no server-side memory management needed)
         # Phase 5: RAG retrieval
-        rag_results = rag_search(body.message, top_k=5)
+        rag_results = rag_search(user_message, top_k=5)
         if rag_results:
             yield sse_event("retrieval", {
                 "products": [{
@@ -454,13 +473,11 @@ async def chat_stream(request: Request, body: ChatRequest):
             rag_context = "\n".join(rag_lines)
 
         # Phase 6 & 7: Intent classification + Tool execution via LLM
-        # First, decide if tools are needed
         tool_context = ""
         if get_client():
-            # Build messages for tool-calling LLM
             tool_messages = [
                 {"role": "system", "content": "بر اساس سوال کاربر، مشخص کن کدوم ابزار باید فراخوانی بشه. فقط نام ابزار و پارامترها رو برگردون."},
-                {"role": "user", "content": body.message},
+                {"role": "user", "content": user_message},
             ]
 
             from services.llm import chat_completion_with_tools
@@ -491,7 +508,6 @@ async def chat_stream(request: Request, body: ChatRequest):
         # Phase 8: Grounded generation with streaming
         yield sse_event("thinking", {"step": "تولید پاسخ هوشمند", "phase": "generation"})
 
-        # Build the full prompt with context
         context_info = (
             f"\n\n📊 وضعیت فعلی فروشگاه:\n"
             f"- تعداد محصولات: {store_context['totalProducts']}\n"
@@ -503,16 +519,16 @@ async def chat_stream(request: Request, body: ChatRequest):
 
         rag_section = f"\n\n🔍 اطلاعات بازیابی شده از RAG:\n{rag_context}" if rag_context else ""
 
-        # Build message history for LLM
+        # Build message history for LLM — use frontend-provided history
         llm_messages = [{"role": "system", "content": SYSTEM_PROMPT + context_info + rag_section + tool_context}]
 
-        # Add conversation history (last 10 messages)
-        for msg in history[-10:]:
+        # Add conversation history from frontend (last 10)
+        for msg in history_from_frontend[-10:]:
             if msg["role"] in ("user", "assistant"):
-                llm_messages.append(msg)
+                llm_messages.append({"role": msg["role"], "content": msg["content"]})
 
         # Add current user message
-        llm_messages.append({"role": "user", "content": body.message})
+        llm_messages.append({"role": "user", "content": user_message})
 
         # Stream the response
         full_response = ""
@@ -558,7 +574,7 @@ async def chat_stream(request: Request, body: ChatRequest):
             yield sse_event("thinking", {"step": "ارزیابی کیفیت پاسخ", "phase": "reflection"})
 
             reflection_prompt = f"""ارزیابی کیفیت این پاسخ چت‌بات فروشگاه کشاورزی.
-سوال: {body.message}
+سوال: {user_message}
 پاسخ: {full_response}
 
 به این ۵ بعد امتیاز بده (۰ تا ۱۰۰) و فقط JSON بده:
@@ -582,9 +598,6 @@ async def chat_stream(request: Request, body: ChatRequest):
                         yield sse_event("reflection", scores)
                 except (json.JSONDecodeError, KeyError):
                     pass  # Skip reflection if parsing fails
-
-        # Save assistant response to memory
-        add_message(body.conversationId, "assistant", full_response)
 
         # Done
         yield sse_event("done", {})

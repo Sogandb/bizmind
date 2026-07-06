@@ -478,7 +478,7 @@ def get_dashboard(db: Session = Depends(get_db)):
     ).fetchone().total
 
     avg_order_value = db.execute(
-        text("SELECT COALESCE(AVG(unitPrice * quantity), 0) AS avg_val FROM Order"),
+        text('SELECT COALESCE(AVG(unitPrice * quantity), 0) AS avg_val FROM "Order"'),
     ).fetchone().avg_val
 
     kpi = {

@@ -574,7 +574,7 @@ def _build_inventory_data(db: Session) -> dict:
             "minStock": r.min_stock or 0,
             "unit": r.unit or "",
             "unitPrice": round(r.unit_price or 0, 2),
-            "lastRestocked": r.lastRestocked.isoformat() if r.lastRestocked else "",
+            "lastRestocked": r.lastRestocked.isoformat() if hasattr(r.lastRestocked, 'isoformat') else (r.lastRestocked or ""),
             "seasonalDemand": demand,
         })
 
@@ -961,7 +961,7 @@ def _build_weekly_report(db: Session) -> dict:
         outcome = d.reasoning or "بدون توضیح"
 
         decision_memory.append({
-            "date": d.decisionDate.isoformat() if d.decisionDate else "",
+            "date": d.decisionDate.isoformat() if hasattr(d.decisionDate, 'isoformat') else (d.decisionDate or ""),
             "decision": decision_text,
             "outcome": outcome[:100],  # truncate long reasoning
             "impact": impact,

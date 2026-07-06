@@ -47,7 +47,7 @@ def _order_to_dict(row) -> dict:
         "unitPrice": d.get("unitPrice", 0),
         "status": d.get("status", "pending"),
         "note": d.get("notes", ""),
-        "createdAt": d.get("createdAt", "").isoformat() if d.get("createdAt") else "",
+        "createdAt": d.get("createdAt").isoformat() if d.get("createdAt") and hasattr(d.get("createdAt"), 'isoformat') else (d.get("createdAt") or ""),
         "analysis": None,
     }
 
@@ -85,7 +85,7 @@ def list_orders(db: Session = Depends(get_db)):
             "unitPrice": row.unitPrice,
             "status": row.status,
             "note": row.notes or "",
-            "createdAt": row.createdAt.isoformat() if row.createdAt else "",
+            "createdAt": row.createdAt.isoformat() if row.createdAt and hasattr(row.createdAt, 'isoformat') else (row.createdAt or ""),
             "analysis": None,
         })
 

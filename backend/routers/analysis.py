@@ -506,7 +506,7 @@ async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
         reasoning=scores["reasoning"],
         marketData=market_data,
         financialData=financial_data,
-        competitorData=competitorData,
+        competitorData=competitor_data,
         createdAt=datetime.utcnow(),
     )
     db.add(analysis)
@@ -536,6 +536,10 @@ async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
             "entryStrategy": scores.get("marketInsight", ""),
         }
 
+    # Map internal recommendation values to frontend-expected values
+    _rec_map = {"approve": "approved", "reject": "rejected", "review": "review"}
+    frontend_rec = _rec_map.get(analysis.recommendation, analysis.recommendation)
+
     return {
         "id": analysis.id,
         "productName": analysis.productName,
@@ -548,7 +552,7 @@ async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
         "demandScore": analysis.demandScore,
         "seasonalFitScore": analysis.seasonalFitScore,
         "overallScore": analysis.overallScore,
-        "recommendation": analysis.recommendation,
+        "recommendation": frontend_rec,
         "reasoning": analysis.reasoning,
         "riskFactors": scores.get("riskFactors", []),
         "opportunities": scores.get("opportunities", []),
@@ -556,6 +560,13 @@ async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
         "estimatedMonthlyRevenue": scores.get("estimatedMonthlyRevenue", 0),
         "breakEvenMonths": scores.get("breakEvenMonths", 0),
         "marketInsight": scores.get("marketInsight", ""),
+        "dimensions": {
+            "risk": analysis.riskScore,
+            "trend": analysis.trendScore,
+            "profitability": analysis.profitabilityScore,
+            "demand": analysis.demandScore,
+            "seasonalFit": analysis.seasonalFitScore,
+        },
         "marketData": _safe_json_parse(analysis.marketData),
         "financialData": _safe_json_parse(analysis.financialData),
         "competitorData": _safe_json_parse(analysis.competitorData),

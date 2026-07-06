@@ -59,9 +59,9 @@ interface ChatState {
   streamingContent: string;
   streamingSteps: ThinkingStep[];
   streamingToolCalls: ToolCall[];
-  streamingReflection: Reflection | null;
+  streamingReflection: Reflection | undefined;
   streamingRetrievedProducts: RetrievedProduct[];
-  streamingVerification: VerificationResult | null;
+  streamingVerification: VerificationResult | undefined;
 
   addMessage: (message: Message) => void;
   setProcessing: (processing: boolean) => void;
@@ -69,9 +69,9 @@ interface ChatState {
   appendStreamContent: (chunk: string) => void;
   addStreamStep: (step: ThinkingStep) => void;
   addStreamToolCall: (tc: ToolCall) => void;
-  setStreamReflection: (r: Reflection) => void;
+  setStreamReflection: (r: Reflection | undefined) => void;
   setStreamRetrievedProducts: (products: RetrievedProduct[]) => void;
-  setStreamVerification: (v: VerificationResult) => void;
+  setStreamVerification: (v: VerificationResult | undefined) => void;
   clearStreamState: () => void;
   replaceStreamContent: (content: string) => void;
 
@@ -84,9 +84,9 @@ export const useChatStore = create<ChatState>((set) => ({
   streamingContent: '',
   streamingSteps: [],
   streamingToolCalls: [],
-  streamingReflection: null,
+  streamingReflection: undefined,
   streamingRetrievedProducts: [],
-  streamingVerification: null,
+  streamingVerification: undefined,
 
   addMessage: (message) =>
     set((state) => ({ messages: [...state.messages, message] })),
@@ -116,9 +116,9 @@ export const useChatStore = create<ChatState>((set) => ({
       streamingContent: '',
       streamingSteps: [],
       streamingToolCalls: [],
-      streamingReflection: null,
+      streamingReflection: undefined,
       streamingRetrievedProducts: [],
-      streamingVerification: null,
+      streamingVerification: undefined,
     }),
 
   replaceStreamContent: (content) => set({ streamingContent: content }),
@@ -129,8 +129,8 @@ export const useChatStore = create<ChatState>((set) => ({
       streamingContent: '',
       streamingSteps: [],
       streamingToolCalls: [],
-      streamingReflection: null,
+      streamingReflection: undefined,
       streamingRetrievedProducts: [],
-      streamingVerification: null,
+      streamingVerification: undefined,
     }),
 }));

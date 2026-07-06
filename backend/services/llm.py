@@ -25,9 +25,9 @@ def get_client() -> Optional[AsyncGroq]:
     if _client is not None:
         return _client
 
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        logger.warning("GROQ_API_KEY not set - AI features will use fallback")
+    api_key = os.getenv("GROQ_API_KEY", "")
+    if not api_key or api_key.startswith("gsk_your") or len(api_key) < 20:
+        logger.warning("GROQ_API_KEY not set or invalid - AI features will use fallback")
         return None
 
     _client = AsyncGroq(api_key=api_key)

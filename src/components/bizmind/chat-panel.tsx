@@ -228,7 +228,7 @@ function RetrievedProductsCard({ products, isLive }: { products: RetrievedProduc
 
 // ─── Verification Badge ─────────────────────────────────
 
-function VerificationBadge({ verification }: { verification: VerificationResult }) {
+function VerificationBadge({ verification }: { verification: VerificationResult | undefined }) {
   if (!verification) return null;
 
   if (verification.passed) {
@@ -245,7 +245,7 @@ function VerificationBadge({ verification }: { verification: VerificationResult 
       <XCircle className="w-3 h-3 text-red-400" />
       <span className="text-[9px] text-red-400/90">
         Grounding Fixed
-        {verification.hallucinatedProducts?.length > 0 && (
+        {verification.hallucinatedProducts && verification.hallucinatedProducts.length > 0 && (
           <span className="text-red-400/60 mr-1">({verification.hallucinatedProducts.join(', ')})</span>
         )}
       </span>
@@ -260,7 +260,7 @@ function VerificationBadge({ verification }: { verification: VerificationResult 
 
 // ─── Reflection Badge ───────────────────────────────────
 
-function ReflectionBadge({ reflection }: { reflection: Reflection }) {
+function ReflectionBadge({ reflection }: { reflection: Reflection | undefined }) {
   if (!reflection) return null;
   const color = reflection.score >= 80 ? 'text-emerald-400' : reflection.score >= 65 ? 'text-amber-400' : 'text-red-400';
   const bgColor = reflection.score >= 80 ? 'bg-emerald-400/10 border-emerald-400/20' : reflection.score >= 65 ? 'bg-amber-400/10 border-amber-400/20' : 'bg-red-400/10 border-red-400/20';
@@ -467,7 +467,12 @@ export function ChatPanel() {
 
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-          throw new Error(errBody.error || `HTTP ${res.status}`);
+          // Support both our custom {error:...} and FastAPI's {detail:[...]} formats
+          const errMsg = errBody.error
+            || (Array.isArray(errBody.detail) ? errBody.detail.map((d: {msg: string}) => d.msg).join(', ') : null)
+            || (typeof errBody.detail === 'string' ? errBody.detail : null)
+            || `HTTP ${res.status}`;
+          throw new Error(errMsg);
         }
 
         const reader = res.body?.getReader();

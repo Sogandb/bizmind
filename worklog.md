@@ -1,21 +1,42 @@
 ---
 Task ID: 1
-Agent: main
-Task: Complete review and fix of all BizMind backend files
+Agent: Main Agent
+Task: Fix chatbot HTTP 422 error and trend "AI not available" error
 
 Work Log:
-- Read all backend files: main.py, models.py, database.py, dashboard.py, orders.py, sales.py, analysis.py, products.py, chat.py
-- Read all frontend panel files: home-dashboard.tsx, sales-panel.tsx, inventory-panel.tsx, orders-panel.tsx, trend-panel.tsx, report-panel.tsx
-- Installed backend deps and seeded database (39 products, 4931 sales, 5 orders, 6 categories)
-- Started backend and tested all endpoints individually
-- Found and fixed 7 bugs total
+- Analyzed screenshot (VLM timed out) and user's error description
+- Read all backend files: chat.py, analysis.py, main.py, llm.py, database.py, rag.py, nlp.py, orders.py, sales.py, products.py, dashboard.py
+- Read all relevant frontend files: chat-panel.tsx, trend-panel.tsx, orders-panel.tsx, inventory-panel.tsx, chat-store.ts, next.config.ts
+- Identified root causes:
+  1. `.env` file NOT loaded: backend uses `os.getenv("GROQ_API_KEY")` but never loads `.env` file. `python-dotenv` was not in requirements.txt.
+  2. Chat 422: FastAPI Pydantic validation on ChatRequest could fail for edge cases. Changed to manual JSON parsing.
+  3. Analysis crash: `_gather_db_context()` crashes with AttributeError when category="" (trend panel doesn't send category). `category_sales` is None → `category_sales.totalRevenue` crashes.
+  4. Analysis recommendation mismatch: internal "approve"/"reject" not mapped to frontend "approved"/"rejected" in all code paths.
+  5. Pydantic v2: `.dict()` deprecated → changed to `.model_dump()`.
 
 Stage Summary:
-- Fixed services/nlp.py: hazm import made optional (try/except) with basic text fallback
-- Fixed routers/dashboard.py: .isoformat() on string from SQLite (2 places)
-- Fixed routers/orders.py: .isoformat() on string from SQLite (2 places)
-- Fixed routers/analysis.py: competitorData variable name bug (line 509)
-- Fixed routers/analysis.py: Added dimensions field to analysis response
-- Fixed routers/analysis.py: Mapped approve/reject to approved/rejected for frontend
-- All 8 API endpoints tested and verified via HTTP requests
+- Fixed `backend/requirements.txt`: Added `python-dotenv>=1.0.0`, removed unused `slowapi`
+- Fixed `backend/main.py`: Added `dotenv.load_dotenv()` before any imports that use `os.getenv()`, added startup logging for API key status, added global exception handler
+- Fixed `backend/routers/chat.py`: 
+  - Changed route to use manual JSON parsing (bypasses FastAPI 422)
+  - Added `ConfigDict(extra="ignore")` to Pydantic models
+  - Changed `.dict()` to `.model_dump()` for Pydantic v2
+  - Cleaned up unused imports
+- Fixed `backend/routers/analysis.py`:
+  - Added manual JSON parsing (bypasses 422)
+  - Fixed `_gather_db_context()` to handle empty category gracefully (returns safe defaults)
+  - Added `_to_frontend_rec()` helper for consistent recommendation mapping
+  - Applied mapping in ALL response paths (list, get, create, trend)
+  - Fixed `_fallback_scoring()` division by zero
+  - Added error handling around DB context gathering, web search, LLM calls
+  - Changed `estimatedDemand` to `str()` for trend response (matches frontend type)
+- Fixed `src/components/bizmind/chat-panel.tsx`: Improved error display to show FastAPI 422 detail messages
+- Verified: orders.py, sales.py, products.py, dashboard.py all correct
+- Verified: All frontend interfaces match backend response formats
 
+Changed files:
+1. backend/requirements.txt
+2. backend/main.py
+3. backend/routers/chat.py
+4. backend/routers/analysis.py
+5. src/components/bizmind/chat-panel.tsx

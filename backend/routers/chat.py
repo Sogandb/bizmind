@@ -24,15 +24,15 @@ import asyncio
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse, JSONResponse
 from sqlalchemy import text
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from database import get_db
 from models import Product, Sale, Inventory, Category, Decision
 from services.rag import rag_engine
-from services.nlp import normalize, extract_search_terms
+from services.nlp import normalize
 from services.llm import chat_completion_stream, chat_completion, get_client
 
 logger = logging.getLogger(__name__)
@@ -57,11 +57,13 @@ SUMMARIZE_AT = 15  # summarize when exceeding this
 # ─── Request/Response Models ──────────────────────────────
 
 class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     role: str
     content: str
 
 
 class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     messages: list[ChatMessage] = []
     # Also support single message format for compatibility
     message: Optional[str] = None
@@ -412,7 +414,7 @@ async def chat_stream(request: Request, body: ChatRequest):
     if body.messages:
         # Frontend sends: { messages: [{role, content}, ...] }
         # Last message is the user's new message
-        provided_messages = [m.dict() for m in body.messages]
+        provided_messages = [m.model_dump() for m in body.messages]
         user_message = provided_messages[-1]["content"] if provided_messages else ""
         # Use all but the last as history (frontend already manages memory)
         history_from_frontend = provided_messages[:-1]
@@ -532,14 +534,19 @@ async def chat_stream(request: Request, body: ChatRequest):
 
         # Stream the response
         full_response = ""
-        if get_client():
-            async for chunk in chat_completion_stream(llm_messages):
-                if chunk:
-                    full_response += chunk
-                    yield sse_event("content", {"content": chunk})
-        else:
-            # Fallback: no LLM available
-            fallback = "متأسفانه مدل زبانی در دسترس نیست. لطفاً GROQ_API_KEY را تنظیم کنید."
+        try:
+            if get_client():
+                async for chunk in chat_completion_stream(llm_messages):
+                    if chunk:
+                        full_response += chunk
+                        yield sse_event("content", {"content": chunk})
+        except Exception as stream_err:
+            logger.error(f"Error during LLM streaming: {stream_err}")
+
+        # If LLM stream produced nothing (bad key, error, etc.), send fallback
+        if not full_response:
+            logger.info("LLM produced no response, sending fallback message")
+            fallback = "متأسفانه مدل زبانی در دسترس نیست. لطفاً یک کلید API معتبر Groq در فایل `.env` تنظیم کنید."
             full_response = fallback
             yield sse_event("content", {"content": fallback})
 
@@ -612,8 +619,76 @@ async def chat_stream(request: Request, body: ChatRequest):
 # ─── Route ────────────────────────────────────────────────
 
 @router.post("/chat")
-async def chat_endpoint(request: Request, body: ChatRequest):
-    """Chat endpoint with SSE streaming."""
+async def chat_endpoint(request: Request):
+    """Chat endpoint with SSE streaming.
+
+    Accepts a JSON body with a `messages` array (each item has `role` and `content`).
+    Also accepts a single `message` string as fallback.
+
+    We parse the body manually to avoid FastAPI's 422 on edge cases
+    and to return meaningful Persian error messages.
+    """
+    # ── Parse request body manually ──
+    try:
+        content_type = request.headers.get("content-type", "")
+        if "application/json" not in content_type:
+            return JSONResponse(
+                status_code=422,
+                content={"error": "Content-Type باید application/json باشد"},
+            )
+        raw = await request.json()
+    except Exception as e:
+        logger.error(f"Failed to parse chat request body: {e}")
+        return JSONResponse(
+            status_code=422,
+            content={"error": f"خطا در خواندن JSON: {str(e)}"},
+        )
+
+    # ── Build ChatRequest from raw data ──
+    try:
+        if not isinstance(raw, dict):
+            return JSONResponse(
+                status_code=422,
+                content={"error": "درخواست باید یک آبجکت JSON باشد"},
+            )
+
+        # Extract messages array
+        msgs = raw.get("messages", [])
+        if not msgs and raw.get("message"):
+            # Fallback: single message format
+            msgs = [{"role": "user", "content": str(raw["message"])}]
+
+        # Validate and clean messages
+        valid_msgs = []
+        for i, m in enumerate(msgs):
+            if not isinstance(m, dict):
+                logger.warning(f"Skipping invalid message at index {i}: not a dict")
+                continue
+            role = m.get("role")
+            content = m.get("content")
+            if not role or content is None:
+                logger.warning(f"Skipping invalid message at index {i}: missing role or content")
+                continue
+            valid_msgs.append(ChatMessage(role=str(role), content=str(content)))
+
+        if not valid_msgs:
+            return JSONResponse(
+                status_code=422,
+                content={"error": "حداقل یک پیام معتبر با فیلدهای role و content ارسال کنید"},
+            )
+
+        body = ChatRequest(
+            messages=valid_msgs,
+            message=raw.get("message"),
+            conversationId=raw.get("conversationId", "default"),
+        )
+    except Exception as e:
+        logger.error(f"Failed to build ChatRequest: {e}")
+        return JSONResponse(
+            status_code=422,
+            content={"error": f"خطا در پردازش درخواست: {str(e)}"},
+        )
+
     return StreamingResponse(
         chat_stream(request, body),
         media_type="text/event-stream",

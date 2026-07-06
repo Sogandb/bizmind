@@ -10,7 +10,8 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -39,6 +40,16 @@ class AnalysisCreate(BaseModel):
         return self.product_name or self.productName or ""
 
 
+# ─── Recommendation mapping (internal → frontend) ──────────
+
+# Internal values: approve / reject / review
+# Frontend (orders panel) expects: approved / rejected / review
+REC_MAP_INTERNAL_TO_FRONTEND = {
+    "approve": "approved",
+    "reject": "rejected",
+    "review": "review",
+}
+
 # ─── Helpers ────────────────────────────────────────────────
 
 def _safe_json_parse(text: str) -> dict | list:
@@ -49,88 +60,118 @@ def _safe_json_parse(text: str) -> dict | list:
         return {}
 
 
+def _to_frontend_rec(internal_rec: str) -> str:
+    """Map internal recommendation to frontend-expected value."""
+    return REC_MAP_INTERNAL_TO_FRONTEND.get(internal_rec, internal_rec)
+
+
 async def _gather_db_context(db: Session, category: str, product_name: str) -> dict:
     """Gather contextual data from the database for the analysis prompt.
 
     Collects: category performance (last 6 months), average price in category,
     seasonal data, inventory status, and recent decisions.
+
+    If category is empty, returns safe defaults.
     """
     six_months_ago = datetime.utcnow() - timedelta(days=180)
 
-    # Category performance: total revenue and quantity sold in the last 6 months
-    category_sales = (
-        db.query(
-            func.sum(Sale.revenue).label("totalRevenue"),
-            func.sum(Sale.quantity).label("totalQuantity"),
-            func.count(Sale.id).label("orderCount"),
-        )
-        .join(Product, Sale.productId == Product.id)
-        .join(Category, Product.categoryId == Category.id)
-        .filter(Category.name == category, Sale.saleDate >= six_months_ago)
-        .first()
-    )
-
-    # Average price in the category
-    avg_price = (
-        db.query(func.avg(Product.price))
-        .join(Category, Product.categoryId == Category.id)
-        .filter(Category.name == category)
-        .scalar()
-    ) or 0
-
-    # Seasonal data: sales per season in the last 6 months
-    seasonal_data = (
-        db.query(Sale.season, func.sum(Sale.revenue).label("revenue"), func.sum(Sale.quantity).label("quantity"))
-        .join(Product, Sale.productId == Product.id)
-        .join(Category, Product.categoryId == Category.id)
-        .filter(Category.name == category, Sale.saleDate >= six_months_ago)
-        .group_by(Sale.season)
-        .all()
-    )
-
-    # Current inventory status for products in the same category
-    inventory_status = (
-        db.query(Product.name, Inventory.quantity, Inventory.minThreshold)
-        .join(Inventory, Product.id == Inventory.productId)
-        .join(Category, Product.categoryId == Category.id)
-        .filter(Category.name == category)
-        .all()
-    )
-
-    # Recent decisions related to this product or category
-    recent_decisions = (
-        db.query(Decision)
-        .filter(
-            (Decision.productName == product_name) | (Decision.productName.contains(category))
-        )
-        .order_by(Decision.decisionDate.desc())
-        .limit(5)
-        .all()
-    )
-
-    return {
-        "categoryRevenue": round(category_sales.totalRevenue or 0, 2),
-        "categoryQuantity": int(category_sales.totalQuantity or 0),
-        "categoryOrderCount": int(category_sales.orderCount or 0),
-        "avgPrice": round(float(avg_price), 2),
-        "seasonalData": [
-            {"season": s.season, "revenue": round(s.revenue or 0, 2), "quantity": int(s.quantity or 0)}
-            for s in seasonal_data
-        ],
-        "inventoryStatus": [
-            {"productName": p.name, "quantity": p.quantity, "minThreshold": p.minThreshold}
-            for p in inventory_status
-        ],
-        "recentDecisions": [
-            {
-                "type": d.decisionType,
-                "product": d.productName,
-                "reasoning": d.reasoning[:200] if d.reasoning else "",
-                "confidence": d.confidence,
-            }
-            for d in recent_decisions
-        ],
+    # Safe defaults when no category is provided
+    default_result = {
+        "categoryRevenue": 0.0,
+        "categoryQuantity": 0,
+        "categoryOrderCount": 0,
+        "avgPrice": 0.0,
+        "seasonalData": [],
+        "inventoryStatus": [],
+        "recentDecisions": [],
     }
+
+    if not category:
+        # No category to filter by — return defaults
+        logger.info(f"No category provided for analysis of '{product_name}', using defaults")
+        return default_result
+
+    try:
+        # Category performance: total revenue and quantity sold in the last 6 months
+        category_sales = (
+            db.query(
+                func.sum(Sale.revenue).label("totalRevenue"),
+                func.sum(Sale.quantity).label("totalQuantity"),
+                func.count(Sale.id).label("orderCount"),
+            )
+            .join(Product, Sale.productId == Product.id)
+            .join(Category, Product.categoryId == Category.id)
+            .filter(Category.name == category, Sale.saleDate >= six_months_ago)
+            .first()
+        )
+
+        if category_sales is None:
+            return default_result
+
+        # Average price in the category
+        avg_price = (
+            db.query(func.avg(Product.price))
+            .join(Category, Product.categoryId == Category.id)
+            .filter(Category.name == category)
+            .scalar()
+        ) or 0
+
+        # Seasonal data: sales per season in the last 6 months
+        seasonal_data = (
+            db.query(Sale.season, func.sum(Sale.revenue).label("revenue"), func.sum(Sale.quantity).label("quantity"))
+            .join(Product, Sale.productId == Product.id)
+            .join(Category, Product.categoryId == Category.id)
+            .filter(Category.name == category, Sale.saleDate >= six_months_ago)
+            .group_by(Sale.season)
+            .all()
+        )
+
+        # Current inventory status for products in the same category
+        inventory_status = (
+            db.query(Product.name, Inventory.quantity, Inventory.minThreshold)
+            .join(Inventory, Product.id == Inventory.productId)
+            .join(Category, Product.categoryId == Category.id)
+            .filter(Category.name == category)
+            .all()
+        )
+
+        # Recent decisions related to this product or category
+        recent_decisions = (
+            db.query(Decision)
+            .filter(
+                (Decision.productName == product_name) | (Decision.productName.contains(category))
+            )
+            .order_by(Decision.decisionDate.desc())
+            .limit(5)
+            .all()
+        )
+
+        return {
+            "categoryRevenue": round(category_sales.totalRevenue or 0, 2),
+            "categoryQuantity": int(category_sales.totalQuantity or 0),
+            "categoryOrderCount": int(category_sales.orderCount or 0),
+            "avgPrice": round(float(avg_price), 2),
+            "seasonalData": [
+                {"season": s.season, "revenue": round(s.revenue or 0, 2), "quantity": int(s.quantity or 0)}
+                for s in seasonal_data
+            ],
+            "inventoryStatus": [
+                {"productName": p.name, "quantity": p.quantity, "minThreshold": p.minThreshold}
+                for p in inventory_status
+            ],
+            "recentDecisions": [
+                {
+                    "type": d.decisionType,
+                    "product": d.productName,
+                    "reasoning": d.reasoning[:200] if d.reasoning else "",
+                    "confidence": d.confidence,
+                }
+                for d in recent_decisions
+            ],
+        }
+    except Exception as e:
+        logger.error(f"Error gathering DB context for category '{category}': {e}")
+        return default_result
 
 
 async def _web_search(product_name: str) -> list[dict]:
@@ -228,7 +269,7 @@ def _build_analysis_prompt(
             "role": "user",
             "content": (
                 f"تحلیل محصول: {product_name}\n"
-                f"دسته‌بندی: {category}\n"
+                f"دسته‌بندی: {category or 'نامشخص'}\n"
                 f"تعداد درخواستی: {quantity}\n"
                 f"قیمت واحد: {unit_price}\n\n"
                 f"اطلاعات پایگاه داده (۶ ماه اخیر):\n{context_str}"
@@ -274,7 +315,9 @@ def _fallback_scoring(quantity: int, unit_price: float) -> dict:
         recommendation = "reject"
 
     estimated_revenue = quantity * unit_price
-    break_even = round(estimated_revenue / (unit_price * quantity * 0.3), 1) if unit_price > 0 else 0
+    # Avoid division by zero
+    denom = unit_price * quantity * 0.3
+    break_even = round(estimated_revenue / denom, 1) if denom > 0 else 0
 
     return {
         "riskScore": float(100 - overall),
@@ -306,7 +349,6 @@ def _parse_llm_response(response_text: str, fallback: dict) -> dict:
     # Strip markdown code block markers if present
     cleaned = response_text.strip()
     if cleaned.startswith("```"):
-        # Remove opening line (e.g. ```json) and closing ```
         lines = cleaned.split("\n")
         lines = [l for l in lines if not l.strip().startswith("```")]
         cleaned = "\n".join(lines).strip()
@@ -315,6 +357,9 @@ def _parse_llm_response(response_text: str, fallback: dict) -> dict:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError:
         logger.warning("Failed to parse LLM analysis JSON, using fallback")
+        return fallback
+
+    if not isinstance(parsed, dict):
         return fallback
 
     # Ensure all required fields exist with sensible defaults
@@ -349,11 +394,7 @@ def _parse_llm_response(response_text: str, fallback: dict) -> dict:
 
 @router.get("/analysis")
 def list_analyses(db: Session = Depends(get_db)):
-    """List the 20 most recent product analyses.
-
-    Returns a summary array with: id, productName, category, quantity,
-    overallScore, recommendation, and createdAt.
-    """
+    """List the 20 most recent product analyses."""
     analyses = (
         db.query(
             ProductAnalysis.id,
@@ -376,7 +417,7 @@ def list_analyses(db: Session = Depends(get_db)):
             "category": a.category,
             "quantity": a.quantity,
             "overallScore": a.overallScore,
-            "recommendation": a.recommendation,
+            "recommendation": _to_frontend_rec(a.recommendation),
             "createdAt": a.createdAt.isoformat() if a.createdAt else None,
         }
         for a in analyses
@@ -385,11 +426,7 @@ def list_analyses(db: Session = Depends(get_db)):
 
 @router.get("/analysis/{analysis_id}")
 def get_analysis(analysis_id: int, db: Session = Depends(get_db)):
-    """Get a single product analysis by ID with full data.
-
-    Includes all scoring dimensions, reasoning, and parsed JSON fields
-    for marketData, financialData, and competitorData.
-    """
+    """Get a single product analysis by ID with full data."""
     analysis = db.query(ProductAnalysis).filter(ProductAnalysis.id == analysis_id).first()
     if not analysis:
         raise HTTPException(status_code=404, detail="تحلیل یافت نشد")
@@ -406,8 +443,15 @@ def get_analysis(analysis_id: int, db: Session = Depends(get_db)):
         "demandScore": analysis.demandScore,
         "seasonalFitScore": analysis.seasonalFitScore,
         "overallScore": analysis.overallScore,
-        "recommendation": analysis.recommendation,
+        "recommendation": _to_frontend_rec(analysis.recommendation),
         "reasoning": analysis.reasoning,
+        "dimensions": {
+            "risk": analysis.riskScore,
+            "trend": analysis.trendScore,
+            "profitability": analysis.profitabilityScore,
+            "demand": analysis.demandScore,
+            "seasonalFit": analysis.seasonalFitScore,
+        },
         "marketData": _safe_json_parse(analysis.marketData),
         "financialData": _safe_json_parse(analysis.financialData),
         "competitorData": _safe_json_parse(analysis.competitorData),
@@ -416,52 +460,80 @@ def get_analysis(analysis_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/analysis")
-async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
+async def create_analysis(request: Request, db: Session = Depends(get_db)):
     """Create a new product analysis with AI-powered scoring.
 
+    Uses manual JSON parsing (like chat.py) to avoid 422 issues.
+    Supports two callers:
+      - Trend panel:  { product_name, type: "trend_evaluation" }
+      - Orders panel: { productName, category, quantity, unitPrice }
+
     Flow:
-    1. Gather database context (category performance, prices, inventory, decisions)
+    1. Gather database context
     2. Optionally enrich with web search via Tavily
-    3. Optionally summarize web results via LLM in Persian
-    4. Run LLM analysis with a detailed Persian prompt for JSON scoring
-    5. Fall back to base scoring if LLM is unavailable
-    6. Persist ProductAnalysis record
-    7. Auto-create a Decision if recommendation is 'approve'
-    8. Return simplified format for trend_evaluation, full format otherwise
+    3. Run LLM analysis (or fallback)
+    4. Persist ProductAnalysis record
+    5. Return simplified format for trend_evaluation, full format otherwise
     """
-    product_name = body.get_product_name()
-    category = body.category or ""
-    quantity = body.quantity or 0
-    unit_price = body.unitPrice or 0
-    is_trend = body.type == "trend_evaluation"
+    # ── Parse body manually to avoid 422 ──
+    try:
+        raw = await request.json()
+    except Exception as e:
+        return JSONResponse(status_code=422, content={"error": f"خطا در خواندن JSON: {e}"})
+
+    if not isinstance(raw, dict):
+        return JSONResponse(status_code=422, content={"error": "درخواست باید JSON باشد"})
+
+    # Extract fields (support both camelCase and snake_case)
+    product_name = raw.get("product_name") or raw.get("productName") or ""
+    category = raw.get("category") or ""
+    quantity = raw.get("quantity") or 0
+    unit_price = raw.get("unitPrice") or 0
+    is_trend = raw.get("type") == "trend_evaluation"
+
+    if not product_name:
+        return JSONResponse(status_code=422, content={"error": "نام محصول الزامی است"})
 
     # Step a: Gather database context
-    db_context = await _gather_db_context(db, category, product_name)
+    try:
+        db_context = await _gather_db_context(db, category, product_name)
+    except Exception as e:
+        logger.error(f"DB context gathering failed: {e}")
+        db_context = {
+            "categoryRevenue": 0, "categoryQuantity": 0,
+            "categoryOrderCount": 0, "avgPrice": 0,
+            "seasonalData": [], "inventoryStatus": [], "recentDecisions": [],
+        }
 
     # Steps b & c: Web search and optional LLM summarization
     web_summary = ""
-    search_results = await _web_search(product_name)
-    if search_results:
-        llm_available = get_client() is not None
-        if llm_available:
+    search_results = []
+    try:
+        search_results = await _web_search(product_name)
+        if search_results and get_client() is not None:
             web_summary = await _summarize_search_results(search_results)
+    except Exception as e:
+        logger.warning(f"Web search failed: {e}")
 
     # Step d: Call LLM for analysis
     llm_available = get_client() is not None
     fallback = _fallback_scoring(quantity, unit_price)
 
     if llm_available:
-        prompt = _build_analysis_prompt(
-            product_name, category, quantity, unit_price, db_context, web_summary
-        )
-        llm_response = await chat_completion(
-            messages=prompt,
-            temperature=0.4,
-            max_tokens=2048,
-        )
-        scores = _parse_llm_response(llm_response, fallback)
+        try:
+            prompt = _build_analysis_prompt(
+                product_name, category, quantity, unit_price, db_context, web_summary
+            )
+            llm_response = await chat_completion(
+                messages=prompt,
+                temperature=0.4,
+                max_tokens=2048,
+            )
+            scores = _parse_llm_response(llm_response, fallback)
+        except Exception as e:
+            logger.error(f"LLM analysis failed: {e}")
+            scores = fallback
     else:
-        # Step e: Use fallback scoring
         scores = fallback
 
     # Build JSON data fields for storage
@@ -515,31 +587,33 @@ async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
 
     # Step g: If recommendation is "approve", also create a Decision record
     if scores["recommendation"] == "approve":
-        decision = Decision(
-            decisionType="analysis_approve",
-            productName=product_name,
-            reasoning=scores["reasoning"],
-            confidence=scores["overallScore"] / 100,
-            decisionDate=datetime.utcnow(),
-        )
-        db.add(decision)
-        db.commit()
+        try:
+            decision = Decision(
+                decisionType="analysis_approve",
+                productName=product_name,
+                reasoning=scores["reasoning"],
+                confidence=scores["overallScore"] / 100,
+                decisionDate=datetime.utcnow(),
+            )
+            db.add(decision)
+            db.commit()
+        except Exception as e:
+            logger.error(f"Failed to create auto-decision: {e}")
 
-    # Step h & i: Return simplified format for trend_evaluation, full format otherwise
+    # ── Return response based on caller type ──
+
     if is_trend:
+        # Trend panel expects simplified response
         return {
             "overallScore": scores["overallScore"],
-            "recommendation": scores["recommendation"],
+            "recommendation": _to_frontend_rec(scores["recommendation"]),
             "analysis": scores["reasoning"],
-            "estimatedDemand": scores.get("suggestedQuantity", 0),
-            "competition": ", ".join(scores.get("riskFactors", [])[:3]),
-            "entryStrategy": scores.get("marketInsight", ""),
+            "estimatedDemand": str(scores.get("suggestedQuantity", 0)),
+            "competition": ", ".join(scores.get("riskFactors", [])[:3]) or "اطلاعاتی موجود نیست",
+            "entryStrategy": scores.get("marketInsight", "") or "تحلیل کافی در دسترس نیست.",
         }
 
-    # Map internal recommendation values to frontend-expected values
-    _rec_map = {"approve": "approved", "reject": "rejected", "review": "review"}
-    frontend_rec = _rec_map.get(analysis.recommendation, analysis.recommendation)
-
+    # Orders panel expects full response with dimensions
     return {
         "id": analysis.id,
         "productName": analysis.productName,
@@ -552,7 +626,7 @@ async def create_analysis(body: AnalysisCreate, db: Session = Depends(get_db)):
         "demandScore": analysis.demandScore,
         "seasonalFitScore": analysis.seasonalFitScore,
         "overallScore": analysis.overallScore,
-        "recommendation": frontend_rec,
+        "recommendation": _to_frontend_rec(analysis.recommendation),
         "reasoning": analysis.reasoning,
         "riskFactors": scores.get("riskFactors", []),
         "opportunities": scores.get("opportunities", []),

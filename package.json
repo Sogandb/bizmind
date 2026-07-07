@@ -4,7 +4,7 @@
   "private": true,
   "description": "BizMind — AI-powered agricultural supply store assistant with Python RAG backend",
   "scripts": {
-    "dev": "next dev -p 3000 --webpack >> dev.log 2>&1",
+    "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",

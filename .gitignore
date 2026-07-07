@@ -44,6 +44,8 @@ local-*
 /backend/db/*.db-journal
 /backend/__pycache__/
 /backend/**/__pycache__/
+/backend/venv/
+/backend/.venv/
 /upload/
 /skills/
 /tool-results/
@@ -53,6 +55,13 @@ local-*
 dev.log
 dev.pid
 *.pyc
+
+# Temp/test files
+screenshot-*.png
+worklog.md
+
+# Mini-services (runtime only)
+/mini-services/
 
 # Skills
 /skills/

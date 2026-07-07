@@ -97,13 +97,15 @@ Pre-seeded with **39 agricultural products** across **6 categories**, **5,100+ s
 git clone https://github.com/Sogandb/bizmind.git
 cd bizmind
 
-# 2. Install Python dependencies
+# 2. Install Python dependencies (recommended: use a virtual environment)
 cd backend
+python3 -m venv venv
+source venv/bin/activate  # Linux/Mac
 pip install -r requirements.txt
 
-# 3. Set up environment
+# 3. Set up environment variables
 cp .env.example .env
-# Edit .env and add your GROQ_API_KEY
+# Edit .env and replace gsk_your_key_here with your real Groq API key
 
 # 4. Initialize and seed database
 python3 seed.py
@@ -126,6 +128,7 @@ Run these in separate terminals:
 ```bash
 # Terminal 1 — Python backend
 cd backend
+source venv/bin/activate   # if using venv
 python3 -m uvicorn main:app --port 8000 --reload
 
 # Terminal 2 — Next.js frontend
@@ -173,7 +176,6 @@ bun run dev
 │   └── store/chat-store.ts     # Zustand state management
 ├── next.config.ts              # Next.js config + API rewrites
 ├── start.sh                    # Start both servers
-├── prisma/                     # (Legacy — not used, backend uses SQLAlchemy)
 └── README.md
 ```
 

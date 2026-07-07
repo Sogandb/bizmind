@@ -13,17 +13,44 @@
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-1.5-F7931E?logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
 [![License](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
 
-[English](#english) · [فارسی](#farsi)
-
 </div>
 
 ---
 
-<a id="english"></a>
+## The Problem
 
-## Overview
+صاحبان فروشگاه‌های لوازم کشاورزی در ایران با چالش‌های واقعی روبه‌رو‌اند: **صدردسته محصول** با تقاضای فصلی، نیاز به تحلیل فروش، مدیریت موجودی، و تصمیم‌گیری درباره سفارش‌دهی. ابزارهای موجود یا بیش از حد پیچیده‌اند (اکسل، ERP) یا اصلاً فارسی و بومی نیستن.
 
-BizMind is a full-stack business intelligence platform designed for Iranian agricultural supply stores. It combines a **Python FastAPI backend** with a **React/Next.js frontend** to deliver real-time analytics, AI-powered chatbot assistance, and market trend analysis — all in a beautiful RTL dark-theme interface with Persian localization.
+**سوال اصلی:** یه فروشنده لوازم کشاورزی چطور باید بفهمه کدوم محصول رو باید بیشتر سفارش بده؟ کدوم دسته سودآورتره؟ آیا ترند بازار داره عوض میشه؟
+
+## The Solution
+
+بازمین یه دستیار هوش تجاریشه که بدون نیاز به دانش فنی، به صاحب فروشگاه کمک میکنه:
+
+- **داشبورد تحلیلی** — درآمد، فروش برتر، هشدار موجودی، و الگوهای فصلی رو یه نگاه ببینه
+- **چت‌بات فارسی** — به زبان طبیعی سوال بپرسه: *"موجودی کود اوره چقدره؟"* یا *"بهترین فروشنده این ماه چی بود؟"* — و جواب دقیق از دیتابیس خودش بگیره
+- **تحلیلگر ترند** — سیگنال‌های بازار رو رصد کنه و با هوش مصنوعی محصول جدید رو ارزیابی کنه
+
+همه‌چیز **فارسی، راست‌چین، و تم تاریک** — دقیقاً همون‌جوری که یه کاربر ایرانی انتظار داره.
+
+---
+
+## Screenshots
+
+<!-- Add your screenshots to the screenshots/ folder and uncomment below -->
+
+<!--
+<table>
+  <tr>
+    <td><img src="screenshots/dashboard.png" width="400" alt="Dashboard"></td>
+    <td><img src="screenshots/chatbot.png" width="400" alt="AI Chatbot"></td>
+  </tr>
+  <tr>
+    <td><img src="screenshots/inventory.png" width="400" alt="Inventory"></td>
+    <td><img src="screenshots/trends.png" width="400" alt="Market Trends"></td>
+  </tr>
+</table>
+-->
 
 ## Features
 
@@ -101,47 +128,23 @@ User Message
 ### Installation
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/<your-username>/bizmind.git
 cd bizmind
 
-# 2. Set up Python backend
+# Backend
 cd backend
-python3 -m venv venv
-source venv/bin/activate        # Linux/Mac
+python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env          # Set your GROQ_API_KEY
+python3 seed.py               # Populate database with sample data
 
-# 3. Configure environment
-cp .env.example .env
-# Edit .env and set your GROQ_API_KEY
-
-# 4. Initialize database
-python3 seed.py
-
-# 5. Set up frontend
+# Frontend
 cd ..
 bun install
-
-# 6. Launch
-chmod +x start.sh
-./start.sh
+chmod +x start.sh && ./start.sh
 ```
 
-Open **http://localhost:3000** in your browser.
-
-### Manual Start
-
-Run these in separate terminals:
-
-```bash
-# Terminal 1 — Backend
-cd backend
-source venv/bin/activate
-python3 -m uvicorn main:app --port 8000 --reload
-
-# Terminal 2 — Frontend
-bun run dev
-```
+Open **http://localhost:3000** → that's it.
 
 ### Environment Variables (`backend/.env`)
 
@@ -161,8 +164,8 @@ bizmind/
 │   ├── database.py          # SQLAlchemy engine & session
 │   ├── models.py            # 7 ORM models
 │   ├── seed.py              # Database seeder (39 products, 5000+ sales)
-│   ├── requirements.txt     # Python dependencies
-│   ├── .env.example         # Environment template
+│   ├── requirements.txt
+│   ├── .env.example
 │   ├── routers/
 │   │   ├── chat.py          # AI chatbot (10-phase pipeline + SSE)
 │   │   ├── dashboard.py     # Dashboard data aggregation
@@ -170,28 +173,21 @@ bizmind/
 │   │   ├── products.py      # Products search & listing
 │   │   ├── orders.py        # Orders CRUD
 │   │   └── analysis.py      # AI product evaluation
-│   ├── services/
-│   │   ├── rag.py           # TF-IDF RAG engine
-│   │   ├── llm.py           # Groq LLM client (streaming + tools)
-│   │   └── nlp.py           # Persian NLP (hazm wrapper)
-│   └── db/                  # SQLite database (auto-created)
+│   └── services/
+│       ├── rag.py           # TF-IDF RAG engine
+│       ├── llm.py           # Groq LLM client (streaming + tools)
+│       └── nlp.py           # Persian NLP (hazm wrapper)
 ├── src/
-│   ├── app/
-│   │   ├── layout.tsx       # Root layout (RTL, Vazirmatn, dark theme)
-│   │   ├── page.tsx         # Main page with tab navigation
-│   │   └── globals.css      # Theme variables & animations
+│   ├── app/                 # Next.js app (layout, page, globals)
 │   ├── components/
 │   │   ├── bizmind/         # 7 panel components
 │   │   └── ui/              # shadcn/ui components
-│   ├── lib/utils.ts         # Utility functions
-│   └── store/chat-store.ts  # Zustand state management
-├── public/                  # Static assets (logo, robots.txt)
-├── next.config.ts           # Next.js config + API rewrites
+│   ├── store/chat-store.ts  # Zustand state management
+│   └── lib/utils.ts
+├── public/                  # Logo, robots.txt
+├── next.config.ts           # API rewrites to Python backend
 ├── start.sh                 # One-command launcher
-├── package.json
-├── tailwind.config.ts
-├── tsconfig.json
-└── .gitignore
+└── README.md
 ```
 
 ## Tech Stack
@@ -207,61 +203,29 @@ bizmind/
 | **Styling** | Tailwind CSS 4 + shadcn/ui |
 | **State** | Zustand |
 | **Charts** | Recharts |
-| **Icons** | Lucide React |
 
-## Development
+## Roadmap
 
-```bash
-# Backend with auto-reload
-cd backend && python3 -m uvicorn main:app --port 8000 --reload
+### In Progress / Next Steps
 
-# Backend API docs (Swagger UI)
-# http://localhost:8000/docs
+- **Dense Embedding RAG** — replacing TF-IDF with `sentence-transformers` for true semantic search in Persian
+- **Demand Forecasting** — time-series model (Prophet / LSTM) to predict next month's demand per product
+- **Authentication** — JWT-based auth with role-based access (admin, cashier)
+- **Unit & Integration Tests** — pytest for backend, Vitest for frontend
 
-# Frontend lint
-bun run lint
+### Vision
 
-# Reset database
-cd backend && python3 seed.py
-```
+- **Voice Interface** — Persian ASR + TTS for hands-free store management
+- **Multi-store Support** — PostgreSQL migration with tenant isolation
+- **Mobile App** — React Native wrapper for on-the-go access
+- **Supplier Integration** — auto-generate purchase orders based on AI demand prediction
+- **Image Recognition** — VLM-powered product identification from photos
 
-## Extensibility
-
-- **New tools** — Add a function in `backend/routers/chat.py` `_execute_tool()` and register in the `TOOLS` list
-- **New API endpoints** — Create a file in `backend/routers/` and register in `main.py`
-- **New panels** — Create a component in `src/components/bizmind/` and add a tab in `page.tsx`
-- **Switch to PostgreSQL** — Change `DATABASE_URL` to `postgresql://...` — no code changes needed
-- **Add authentication** — Extend the `get_db()` dependency with auth middleware
-- **More LLM providers** — Extend `services/llm.py` with additional provider support
+---
 
 ## License
 
 MIT
-
----
-
-<a id="farsi"></a>
-
-## فارسی
-
-بازمین یک پلتفرم هوش تجاری کامل برای فروشگاه‌های لوازم کشاورزی ایران است. این پروژه با بک‌اند **پایتون (FastAPI)** و فرانت‌اند **React/Next.js** ساخته شده و شامل داشبورد تحلیلی، چت‌بات هوشمند، و تحلیل ترند بازار با رابط کاربری فارسی و تم تاریک می‌باشد.
-
-### نصب و راه‌اندازی سریع
-
-```bash
-git clone https://github.com/<your-username>/bizmind.git
-cd bizmind
-cd backend
-python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env   # کلید Groq خود را وارد کنید
-python3 seed.py
-cd ..
-bun install
-chmod +x start.sh && ./start.sh
-```
-
-بعد از اجرا، آدرس **http://localhost:3000** را در مرورگر باز کنید.
 
 ---
 

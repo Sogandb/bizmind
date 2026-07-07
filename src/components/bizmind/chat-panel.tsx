@@ -520,10 +520,12 @@ export function ChatPanel() {
                   addStreamToolCall(data as ToolCall);
                   break;
 
-                case 'content':
-                  appendStreamContent(data as string);
-                  finalContent += (data as string);
+                case 'content': {
+                  const text = typeof data === 'string' ? data : (data as { content?: string }).content || '';
+                  appendStreamContent(text);
+                  finalContent += text;
                   break;
+                }
 
                 case 'grounded':
                   // Grounding fix applied

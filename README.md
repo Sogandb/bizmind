@@ -2,8 +2,8 @@
 
 # BizMind
 
-### دستیار هوشمند فروشگاه کشاورزی
-**AI-Powered Business Intelligence Dashboard for Agricultural Supply Stores**
+### دستیار هوش تجاری فروشگاه‌های کشاورزی
+**AI-Powered Business Intelligence for Agricultural Supply Stores**
 
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.128-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
@@ -17,209 +17,154 @@
 
 ---
 
-## The Problem
+## About
 
-صاحبان فروشگاه‌های لوازم کشاورزی در ایران با چالش‌های واقعی روبه‌رو‌اند: **صدردسته محصول** با تقاضای فصلی، نیاز به تحلیل فروش، مدیریت موجودی، و تصمیم‌گیری درباره سفارش‌دهی. ابزارهای موجود یا بیش از حد پیچیده‌اند (اکسل، ERP) یا اصلاً فارسی و بومی نیستن.
+BizMind is an open-source business intelligence platform built specifically for **agricultural supply stores in Iran**. It combines a real-time analytics dashboard with a Persian AI assistant that understands your store's data and answers questions in natural language — no Excel, no complex reports, no technical skills needed.
 
-**سوال اصلی:** یه فروشنده لوازم کشاورزی چطور باید بفهمه کدوم محصول رو باید بیشتر سفارش بده؟ کدوم دسته سودآورتره؟ آیا ترند بازار داره عوض میشه؟
-
-## The Solution
-
-بازمین یه دستیار هوش تجاریشه که بدون نیاز به دانش فنی، به صاحب فروشگاه کمک میکنه:
-
-- **داشبورد تحلیلی** — درآمد، فروش برتر، هشدار موجودی، و الگوهای فصلی رو یه نگاه ببینه
-- **چت‌بات فارسی** — به زبان طبیعی سوال بپرسه: *"موجودی کود اوره چقدره؟"* یا *"بهترین فروشنده این ماه چی بود؟"* — و جواب دقیق از دیتابیس خودش بگیره
-- **تحلیلگر ترند** — سیگنال‌های بازار رو رصد کنه و با هوش مصنوعی محصول جدید رو ارزیابی کنه
-
-همه‌چیز **فارسی، راست‌چین، و تم تاریک** — دقیقاً همون‌جوری که یه کاربر ایرانی انتظار داره.
+> **GitHub Description:**
+> AI-powered BI dashboard for Iranian agricultural stores — Persian chatbot, RAG-powered analytics, inventory management, and smart order suggestions. Built with FastAPI, Next.js, and Groq.
 
 ---
 
-## Screenshots
+## The Problem
 
-<!-- Add your screenshots to the screenshots/ folder and uncomment below -->
+Store owners manage dozens of product categories with seasonal demand, fluctuating prices, and manual inventory tracking. The tools available today are either too complex (Excel, ERP systems) or not designed for the Iranian market — no Persian UI, no Rial pricing, no understanding of local agricultural supply chains.
 
-<!--
-<table>
-  <tr>
-    <td><img src="screenshots/dashboard.png" width="400" alt="Dashboard"></td>
-    <td><img src="screenshots/chatbot.png" width="400" alt="AI Chatbot"></td>
-  </tr>
-  <tr>
-    <td><img src="screenshots/inventory.png" width="400" alt="Inventory"></td>
-    <td><img src="screenshots/trends.png" width="400" alt="Market Trends"></td>
-  </tr>
-</table>
--->
+**Core questions BizMind answers:**
+- Which products should I reorder this month?
+- Which category is the most profitable?
+- Is this new product worth stocking?
+- What's selling well and what's gathering dust?
+
+## How It Works
+
+BizMind connects a **FastAPI backend** (Python) with a **Next.js frontend** and powers the AI layer through **Groq's LLM** combined with a local **TF-IDF RAG engine** built on scikit-learn and hazm (Persian NLP).
+
+**Key AI capabilities:**
+- **Conversational chatbot** — ask questions in Persian, get answers grounded in your actual store data
+- **10-phase processing pipeline** — rate limiting → guardrails → context → RAG retrieval → intent classification → tool execution → grounded generation → verification → self-reflection
+- **Smart product evaluation** — AI scores new products across 5 dimensions (trend, demand, seasonality, profitability, risk) with real DB context
+- **Persian text processing** — full RTL support, Persian NLP normalization, and non-Persian character filtering
+
+---
 
 ## Features
 
-### 7 Interactive Panels
-
 | Panel | Description |
 |-------|-------------|
-| **Dashboard** | KPI cards, 12-month revenue chart, top products, low-stock alerts, AI recommendations |
-| **AI Chatbot** | Conversational assistant with RAG, streaming responses, tool-calling, and self-reflection |
-| **Sales Analysis** | Top/low products, seasonal patterns, category performance, anomaly detection |
-| **Inventory** | Full stock table with search, filtering, and reorder suggestions |
-| **Orders** | Create and manage orders with AI-powered product analysis and status tracking |
-| **Market Trends** | Trending keywords, market signals, and AI product evaluator |
-| **Weekly Report** | Auto-generated weekly summary with highlights, concerns, and decision memory |
+| **Dashboard** | KPI cards, 12-month revenue chart, top products, low-stock alerts |
+| **AI Chatbot** | Persian conversational assistant with RAG, streaming, tool-calling, verification, and self-reflection |
+| **Sales** | Top/low sellers, seasonal patterns, category breakdown |
+| **Inventory** | Stock table with search/filter, quick-order for low-stock items |
+| **Orders** | Create and manage orders with AI-powered product analysis |
+| **Market Trends** | Trending keywords, market signals, AI product evaluator |
+| **Weekly Report** | Auto-generated weekly summary with decision memory |
 
-### AI Chatbot — 10-Phase Pipeline
-
-```
-User Message
-  │
-  ├─ 1. Rate Limiting         (20 req/min per IP)
-  ├─ 2. Input Guardrails       (injection blocking, length limit)
-  ├─ 3. Dynamic Context        (store stats, season, date/time from DB)
-  ├─ 4. Conversation Memory    (summarization at 15+ messages)
-  ├─ 5. RAG Retrieval          (scikit-learn TF-IDF + hazm Persian NLP)
-  ├─ 6. Intent Classification  (Groq LLM function calling)
-  ├─ 7. Tool Execution         (inventory, sales, revenue, categories)
-  ├─ 8. Grounded Generation    (RAG context + DB data + system prompt)
-  ├─ 9. Post-Gen Verification  (product name checking against knowledge base)
-  └─ 10. Self-Reflection 5D    (accuracy, relevance, completeness, helpfulness, grounding)
-```
-
-### RAG Engine (scikit-learn + hazm)
-
-- **Persian NLP** via `hazm` — normalization, stemming, lemmatization
-- **TF-IDF Vectorization** — scikit-learn with bigrams and log normalization
-- **Multi-Signal Scoring** — exact_name > name_partial > category > keyword > TF-IDF
-- **Auto-refresh** — knowledge base rebuilds every 5 minutes from database
-
-## Architecture
-
-```
-┌─────────────────────────────────────────┐
-│           React Frontend                │
-│      Next.js 16 + Tailwind CSS 4        │
-│      RTL · Dark Theme · Vazirmatn       │
-└────────────────┬────────────────────────┘
-                 │ /api/* (HTTP + SSE)
-┌────────────────▼────────────────────────┐
-│          Python Backend (FastAPI)        │
-│                                         │
-│  ┌──────────────┐  ┌──────────────────┐ │
-│  │   LangChain   │  │  scikit-learn    │ │
-│  │ (Memory,      │  │  (TF-IDF RAG)    │ │
-│  │  Prompt)      │  │                  │ │
-│  └──────────────┘  └──────────────────┘ │
-│  ┌──────────────┐  ┌──────────────────┐ │
-│  │  Groq SDK    │  │ hazm (Persian    │ │
-│  │  (LLM)       │  │  NLP)            │ │
-│  └──────────────┘  └──────────────────┘ │
-│  ┌───────────────────────────────────┐  │
-│  │      SQLAlchemy + SQLite          │  │
-│  └───────────────────────────────────┘  │
-└─────────────────────────────────────────┘
-```
+---
 
 ## Quick Start
 
 ### Prerequisites
 
-- [Python 3.10+](https://python.org/) with pip
-- [Bun](https://bun.sh/) (or Node.js 18+) for the frontend
+- Python 3.10+
+- [Bun](https://bun.sh/) (or Node.js 18+)
 - A [Groq API key](https://console.groq.com/keys) (free tier available)
 
-### Installation
+### Setup
 
 ```bash
 git clone https://github.com/<your-username>/bizmind.git
 cd bizmind
 
-# Backend
+# ── Backend ──
 cd backend
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # Set your GROQ_API_KEY
-python3 seed.py               # Populate database with sample data
+cp .env.example .env
+# Edit .env and add your GROQ_API_KEY
+python3 seed.py
 
-# Frontend
+# ── Frontend (new terminal) ──
 cd ..
 bun install
-chmod +x start.sh && ./start.sh
+bun run dev
 ```
 
-Open **http://localhost:3000** → that's it.
+Open **http://localhost:3000**
 
 ### Environment Variables (`backend/.env`)
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `GROQ_API_KEY` | **Yes** | — | Your Groq API key |
-| `GROQ_MODEL` | No | `llama-3.3-70b-versatile` | Groq model name |
-| `TAVILY_API_KEY` | No | — | Tavily API key for web search |
-| `DATABASE_URL` | No | `sqlite:///./db/bizmind.db` | SQLAlchemy database URL |
+| `GROQ_MODEL` | No | `llama-3.3-70b-versatile` | Model name |
+| `TAVILY_API_KEY` | No | — | Tavily key for web search enrichment |
+| `DATABASE_URL` | No | `sqlite:///./db/bizmind.db` | Database path |
 
-## Project Structure
+> **Note:** Groq API requires a VPN connection from Iran.
+
+---
+
+## Architecture
 
 ```
-bizmind/
-├── backend/
-│   ├── main.py              # FastAPI app entry point
-│   ├── database.py          # SQLAlchemy engine & session
-│   ├── models.py            # 7 ORM models
-│   ├── seed.py              # Database seeder (39 products, 5000+ sales)
-│   ├── requirements.txt
-│   ├── .env.example
-│   ├── routers/
-│   │   ├── chat.py          # AI chatbot (10-phase pipeline + SSE)
-│   │   ├── dashboard.py     # Dashboard data aggregation
-│   │   ├── sales.py         # Sales analytics
-│   │   ├── products.py      # Products search & listing
-│   │   ├── orders.py        # Orders CRUD
-│   │   └── analysis.py      # AI product evaluation
-│   └── services/
-│       ├── rag.py           # TF-IDF RAG engine
-│       ├── llm.py           # Groq LLM client (streaming + tools)
-│       └── nlp.py           # Persian NLP (hazm wrapper)
-├── src/
-│   ├── app/                 # Next.js app (layout, page, globals)
-│   ├── components/
-│   │   ├── bizmind/         # 7 panel components
-│   │   └── ui/              # shadcn/ui components
-│   ├── store/chat-store.ts  # Zustand state management
-│   └── lib/utils.ts
-├── public/                  # Logo, robots.txt
-├── next.config.ts           # API rewrites to Python backend
-├── start.sh                 # One-command launcher
-└── README.md
+┌──────────────────────────────────────────┐
+│            React Frontend                 │
+│       Next.js 16 + Tailwind CSS 4         │
+│       RTL · Dark Theme · Vazirmatn        │
+└─────────────────┬────────────────────────┘
+                  │ /api/* (HTTP + SSE)
+┌─────────────────▼────────────────────────┐
+│         Python Backend (FastAPI)           │
+│                                           │
+│  ┌─────────────┐  ┌───────────────────┐  │
+│  │  Groq LLM   │  │  scikit-learn     │  │
+│  │  (Streaming │  │  (TF-IDF RAG)     │  │
+│  │  + Tools)   │  │                   │  │
+│  └─────────────┘  └───────────────────┘  │
+│  ┌─────────────┐  ┌───────────────────┐  │
+│  │  hazm       │  │  SQLAlchemy       │  │
+│  │  (Persian   │  │  + SQLite         │  │
+│  │  NLP)       │  │                   │  │
+│  └─────────────┘  └───────────────────┘  │
+└──────────────────────────────────────────┘
 ```
+
+---
+
+## Roadmap
+
+### Next Phase — Agentic AI
+
+The chatbot is evolving from a **question-answering assistant** into a **proactive agent** capable of taking actions:
+
+- **Autonomous ordering** — the AI identifies low-stock products, suggests orders, and with user confirmation, places them directly
+- **Proactive alerts** — periodic analysis that notifies the store owner about important changes (demand spikes, unusual patterns)
+- **Multi-step reasoning** — complex queries like "compare this quarter with last year and suggest an action plan"
+- **Learning from feedback** — the system remembers which suggestions were useful and improves over time
+
+### Future Features
+
+- **Voice interface** — Persian speech-to-text and text-to-speech for hands-free operation
+- **Demand forecasting** — predict next month's demand per product using time-series analysis
+- **Image recognition** — identify products from photos using vision models
+- **Multi-store support** — manage multiple locations from a single dashboard
+- **Supplier integration** — auto-generate purchase orders and track deliveries
+
+---
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
-| **Backend** | FastAPI (Python 3.12) |
-| **AI Framework** | LangChain + LangChain-Groq |
-| **LLM** | Groq (llama-3.3-70b-versatile) |
-| **RAG / ML** | scikit-learn (TF-IDF), hazm (Persian NLP) |
-| **Database** | SQLite via SQLAlchemy ORM |
-| **Frontend** | Next.js 16 (App Router) |
-| **Styling** | Tailwind CSS 4 + shadcn/ui |
-| **State** | Zustand |
-| **Charts** | Recharts |
-
-## Roadmap
-
-### In Progress / Next Steps
-
-- **Dense Embedding RAG** — replacing TF-IDF with `sentence-transformers` for true semantic search in Persian
-- **Demand Forecasting** — time-series model (Prophet / LSTM) to predict next month's demand per product
-- **Authentication** — JWT-based auth with role-based access (admin, cashier)
-- **Unit & Integration Tests** — pytest for backend, Vitest for frontend
-
-### Vision
-
-- **Voice Interface** — Persian ASR + TTS for hands-free store management
-- **Multi-store Support** — PostgreSQL migration with tenant isolation
-- **Mobile App** — React Native wrapper for on-the-go access
-- **Supplier Integration** — auto-generate purchase orders based on AI demand prediction
-- **Image Recognition** — VLM-powered product identification from photos
+| Backend | FastAPI (Python) |
+| AI/LLM | Groq (llama-3.3-70b-versatile) |
+| RAG/NLP | scikit-learn (TF-IDF) + hazm |
+| Database | SQLite via SQLAlchemy |
+| Frontend | Next.js 16 (App Router) |
+| Styling | Tailwind CSS 4 + shadcn/ui |
+| State | Zustand |
+| Charts | Recharts |
 
 ---
 
@@ -230,5 +175,5 @@ MIT
 ---
 
 <div align="center">
-  <sub>Built with ❤️ for the Iranian agricultural community</sub>
+  <sub>Built for the Iranian agricultural community</sub>
 </div>

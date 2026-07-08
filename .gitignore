@@ -23,6 +23,8 @@ backend/.venv/
 # Database
 backend/db/*.db
 backend/db/*.db-journal
+db/*.db
+db/*.db-journal
 
 # Environment
 .env
@@ -55,4 +57,5 @@ next-env.d.ts
 *.pem
 .vercel/
 upload/
+.zscripts/
 tool-results/skills/

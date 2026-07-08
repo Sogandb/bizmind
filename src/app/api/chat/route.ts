@@ -1,5 +1,4 @@
 import { NextRequest } from 'next/server';
-import ZAI from 'z-ai-web-dev-sdk';
 import { db } from '@/lib/db';
 import { agenticRAG, verifyResponse, getAllProductNamesString, type RAGResult, type RAGStep } from '@/lib/rag-engine';
 
@@ -497,29 +496,24 @@ async function executeTools(toolNames: string[]): Promise<{ results: ToolCallRes
   return { results, steps };
 }
 
-// ─── LLM Backend (primary → Groq fallback) ──────────────────────────
+// ─── LLM Backend (Groq) ────────────────────────────────────────────
 
-let zaiInstance: Awaited<ReturnType<typeof ZAI.create>> | null = null;
-let groqInstance: Groq | null = null;
-let llmMode: 'zai' | 'groq' | 'none' = 'none';
+let groqInstance: any = null;
+let llmReady = false;
 
 async function initLLM() {
-  if (llmMode !== 'none') return;
-  try {
-    zaiInstance = await ZAI.create();
-    llmMode = 'zai';
-    console.log('[BizMind] LLM backend initialized');
-    return;
-  } catch { /* no config */ }
+  if (llmReady) return;
+  llmReady = true;
   const apiKey = process.env.GROQ_API_KEY;
   if (apiKey) {
-    const Groq = (await import('groq-sdk')).default;
-    groqInstance = new Groq({ apiKey });
-    llmMode = 'groq';
-    console.log('[BizMind v3] Backend: Groq SDK (llama-3.3-70b)');
-    return;
+    try {
+      const Groq = (await import('groq-sdk')).default;
+      groqInstance = new Groq({ apiKey });
+      console.log('[BizMind] LLM backend: Groq (llama-3.3-70b)');
+    } catch (e) {
+      console.error('[BizMind] Failed to initialize Groq:', e);
+    }
   }
-  llmMode = 'none';
 }
 
 /** Convert internal message format to proper API roles */
@@ -535,13 +529,7 @@ async function callLLMInternal(messages: Array<{ role: string; content: string }
   const jsonMode = opts?.jsonMode ?? false;
   const temperature = opts?.temperature ?? 0.7;
 
-  if (llmMode === 'zai' && zaiInstance) {
-    const completion = await zaiInstance.chat.completions.create({ messages, thinking: { type: 'disabled' } });
-    const content = completion.choices?.[0]?.message?.content;
-    if (!content) throw new Error('Empty response');
-    return content;
-  }
-  if (llmMode === 'groq' && groqInstance) {
+  if (groqInstance) {
     const groqMessages = toApiMessages(messages);
     const completion = await groqInstance.chat.completions.create({
       model: 'llama-3.3-70b-versatile',
@@ -570,7 +558,7 @@ async function callLLMJson<T>(messages: Array<{ role: string; content: string }>
 
 async function* streamLLM(messages: Array<{ role: string; content: string }>): AsyncGenerator<string> {
   await initLLM();
-  if (llmMode === 'groq' && groqInstance) {
+  if (groqInstance) {
     const groqMessages = toApiMessages(messages);
     const stream = await groqInstance.chat.completions.create({
       model: 'llama-3.3-70b-versatile',
@@ -583,12 +571,8 @@ async function* streamLLM(messages: Array<{ role: string; content: string }>): A
       const content = chunk.choices?.[0]?.delta?.content || '';
       if (content) yield content;
     }
-  } else if (llmMode === 'zai' && zaiInstance) {
-    const completion = await zaiInstance.chat.completions.create({ messages, thinking: { type: 'disabled' } });
-    const content = completion.choices?.[0]?.message?.content || '';
-    yield content;
   } else {
-    throw new Error('No AI backend configured');
+    throw new Error('No AI backend configured. Set GROQ_API_KEY in .env.local');
   }
 }
 

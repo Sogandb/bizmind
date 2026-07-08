@@ -17,15 +17,6 @@
 
 ---
 
-## About
-
-BizMind is an open-source business intelligence platform built specifically for **agricultural supply stores in Iran**. It combines a real-time analytics dashboard with a Persian AI assistant that understands your store's data and answers questions in natural language — no Excel, no complex reports, no technical skills needed.
-
-> **GitHub Description:**
-> AI-powered BI dashboard for Iranian agricultural stores — Persian chatbot, RAG-powered analytics, inventory management, and smart order suggestions. Built with FastAPI, Next.js, and Groq.
-
----
-
 ## The Problem
 
 Store owners manage dozens of product categories with seasonal demand, fluctuating prices, and manual inventory tracking. The tools available today are either too complex (Excel, ERP systems) or not designed for the Iranian market — no Persian UI, no Rial pricing, no understanding of local agricultural supply chains.
@@ -35,16 +26,6 @@ Store owners manage dozens of product categories with seasonal demand, fluctuati
 - Which category is the most profitable?
 - Is this new product worth stocking?
 - What's selling well and what's gathering dust?
-
-## How It Works
-
-BizMind connects a **FastAPI backend** (Python) with a **Next.js frontend** and powers the AI layer through **Groq's LLM** combined with a local **TF-IDF RAG engine** built on scikit-learn and hazm (Persian NLP).
-
-**Key AI capabilities:**
-- **Conversational chatbot** — ask questions in Persian, get answers grounded in your actual store data
-- **10-phase processing pipeline** — rate limiting → guardrails → context → RAG retrieval → intent classification → tool execution → grounded generation → verification → self-reflection
-- **Smart product evaluation** — AI scores new products across 5 dimensions (trend, demand, seasonality, profitability, risk) with real DB context
-- **Persian text processing** — full RTL support, Persian NLP normalization, and non-Persian character filtering
 
 ---
 
@@ -66,7 +47,6 @@ BizMind connects a **FastAPI backend** (Python) with a **Next.js frontend** and 
 
 ### Prerequisites
 
-- Python 3.10+
 - [Bun](https://bun.sh/) (or Node.js 18+)
 - A [Groq API key](https://console.groq.com/keys) (free tier available)
 
@@ -76,30 +56,31 @@ BizMind connects a **FastAPI backend** (Python) with a **Next.js frontend** and 
 git clone https://github.com/<your-username>/bizmind.git
 cd bizmind
 
-# ── Backend ──
-cd backend
-python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# Edit .env and add your GROQ_API_KEY
-python3 seed.py
-
-# ── Frontend (new terminal) ──
-cd ..
+# Install dependencies
 bun install
+
+# Setup database
+bunx prisma db push
+bunx prisma db seed
+
+# Configure environment
+cp .env.example .env.local
+# Edit .env.local and add your GROQ_API_KEY
+
+# Start the app
 bun run dev
 ```
 
 Open **http://localhost:3000**
 
-### Environment Variables (`backend/.env`)
+### Environment Variables (`.env.local`)
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `GROQ_API_KEY` | **Yes** | — | Your Groq API key |
 | `GROQ_MODEL` | No | `llama-3.3-70b-versatile` | Model name |
 | `TAVILY_API_KEY` | No | — | Tavily key for web search enrichment |
-| `DATABASE_URL` | No | `sqlite:///./db/bizmind.db` | Database path |
+| `DATABASE_URL` | No | `file:./db/custom.db` | Database path |
 
 > **Note:** Groq API requires a VPN connection from Iran.
 
@@ -108,48 +89,60 @@ Open **http://localhost:3000**
 ## Architecture
 
 ```
-┌──────────────────────────────────────────┐
-│            React Frontend                 │
-│       Next.js 16 + Tailwind CSS 4         │
-│       RTL · Dark Theme · Vazirmatn        │
-└─────────────────┬────────────────────────┘
-                  │ /api/* (HTTP + SSE)
-┌─────────────────▼────────────────────────┐
-│         Python Backend (FastAPI)           │
-│                                           │
-│  ┌─────────────┐  ┌───────────────────┐  │
-│  │  Groq LLM   │  │  scikit-learn     │  │
-│  │  (Streaming │  │  (TF-IDF RAG)     │  │
-│  │  + Tools)   │  │                   │  │
-│  └─────────────┘  └───────────────────┘  │
-│  ┌─────────────┐  ┌───────────────────┐  │
-│  │  hazm       │  │  SQLAlchemy       │  │
-│  │  (Persian   │  │  + SQLite         │  │
-│  │  NLP)       │  │                   │  │
-│  └─────────────┘  └───────────────────┘  │
-└──────────────────────────────────────────┘
+┌──────────────────────────────────────────────┐
+│               React Frontend                  │
+│         Next.js 16 + Tailwind CSS 4           │
+│         RTL · Dark Theme · shadcn/ui          │
+└──────────────────┬───────────────────────────┘
+                   │ /api/* (HTTP + SSE)
+┌──────────────────▼───────────────────────────┐
+│           Next.js API Routes                  │
+│                                              │
+│  ┌──────────────┐  ┌─────────────────────┐  │
+│  │  Groq LLM    │  │  TF-IDF RAG Engine  │  │
+│  │  (Streaming  │  │  (Product Search)   │  │
+│  │  + Tools)    │  │                     │  │
+│  └──────────────┘  └─────────────────────┘  │
+│  ┌──────────────┐  ┌─────────────────────┐  │
+│  │  Persian     │  │  Prisma + SQLite    │  │
+│  │  Text Filter │  │                     │  │
+│  └──────────────┘  └─────────────────────┘  │
+└──────────────────────────────────────────────┘
 ```
+
+### AI Chat Pipeline (10 Phases)
+
+1. **Rate Limiting** — Per-IP in-memory throttle
+2. **Input Guardrails** — Prompt injection detection
+3. **Context Injection** — Season, date, store info
+4. **Memory/Summarization** — Conversation history compression
+5. **RAG Retrieval** — Query planning → TF-IDF search → relevance check
+6. **Intent Classification** — Route to appropriate tool
+7. **Tool Execution** — DB queries for sales, inventory, products
+8. **Grounded Generation** — RAG context + DB data → LLM response
+9. **Verification** — Product name hallucination check
+10. **Self-Reflection** — Quality scoring and refinement
 
 ---
 
 ## Roadmap
 
-### Next Phase — Agentic AI
+### Phase 2 — Agentic AI
 
-The chatbot is evolving from a **question-answering assistant** into a **proactive agent** capable of taking actions:
+The chatbot evolves from a **question-answering assistant** into a **proactive agent**:
 
-- **Autonomous ordering** — the AI identifies low-stock products, suggests orders, and with user confirmation, places them directly
-- **Proactive alerts** — periodic analysis that notifies the store owner about important changes (demand spikes, unusual patterns)
-- **Multi-step reasoning** — complex queries like "compare this quarter with last year and suggest an action plan"
-- **Learning from feedback** — the system remembers which suggestions were useful and improves over time
+- **Autonomous ordering** — AI identifies low-stock products, suggests orders, and with user confirmation, places them directly
+- **Proactive alerts** — Periodic analysis that notifies the store owner about important changes (demand spikes, unusual patterns)
+- **Multi-step reasoning** — Complex queries like "compare this quarter with last year and suggest an action plan"
+- **Learning from feedback** — The system remembers which suggestions were useful and improves over time
 
 ### Future Features
 
 - **Voice interface** — Persian speech-to-text and text-to-speech for hands-free operation
-- **Demand forecasting** — predict next month's demand per product using time-series analysis
-- **Image recognition** — identify products from photos using vision models
-- **Multi-store support** — manage multiple locations from a single dashboard
-- **Supplier integration** — auto-generate purchase orders and track deliveries
+- **Demand forecasting** — Predict next month's demand per product using time-series analysis
+- **Image recognition** — Identify products from photos using vision models
+- **Multi-store support** — Manage multiple locations from a single dashboard
+- **Supplier integration** — Auto-generate purchase orders and track deliveries
 
 ---
 
@@ -157,14 +150,14 @@ The chatbot is evolving from a **question-answering assistant** into a **proacti
 
 | Layer | Technology |
 |-------|-----------|
-| Backend | FastAPI (Python) |
-| AI/LLM | Groq (llama-3.3-70b-versatile) |
-| RAG/NLP | scikit-learn (TF-IDF) + hazm |
-| Database | SQLite via SQLAlchemy |
-| Frontend | Next.js 16 (App Router) |
+| Frontend | Next.js 16 (App Router) + TypeScript |
 | Styling | Tailwind CSS 4 + shadcn/ui |
-| State | Zustand |
+| State Management | Zustand |
 | Charts | Recharts |
+| AI/LLM | Groq (llama-3.3-70b-versatile) |
+| RAG | Custom TF-IDF engine (scikit-learn) |
+| Database | SQLite via Prisma ORM |
+| Alternative Backend | FastAPI (Python) + SQLAlchemy + hazm |
 
 ---
 

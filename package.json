@@ -2,13 +2,15 @@
   "name": "bizmind",
   "version": "2.0.0",
   "private": true,
-  "description": "BizMind — AI-powered agricultural supply store assistant with Python RAG backend",
+  "description": "BizMind — AI-powered business intelligence for agricultural supply stores",
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "backend:seed": "cd backend && python3 seed.py",
+    "db:push": "bunx prisma db push",
+    "db:seed": "bunx prisma db seed",
+    "db:setup": "bunx prisma db push && bunx prisma db seed",
     "backend:dev": "cd backend && python3 -m uvicorn main:app --port 8000 --reload"
   },
   "dependencies": {
@@ -42,7 +44,9 @@
     "@tailwindcss/typography": "^0.5.20",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "@prisma/client": "^6.0.0",
     "cmdk": "^1.1.1",
+    "groq-sdk": "^0.15.0",
     "lucide-react": "^0.525.0",
     "next": "^16.1.1",
     "next-themes": "^0.4.6",
@@ -55,7 +59,11 @@
     "tailwindcss-animate": "^1.0.7",
     "zustand": "^5.0.6"
   },
+  "prisma": {
+    "seed": "bun run prisma/seed.ts"
+  },
   "devDependencies": {
+    "prisma": "^6.0.0",
     "@tailwindcss/postcss": "^4",
     "@types/react": "^19",
     "@types/react-dom": "^19",

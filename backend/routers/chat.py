@@ -397,14 +397,16 @@ def _execute_tool(tool_name: str, arguments: dict, db) -> str:
 
 SYSTEM_PROMPT = """تو BizMind هستی — دستیار هوشمند فروشگاه نهاده‌های کشاورزی ایران.
 
-قوانین:
-- همیشه به فارسی پاسخ بده
+قوانین مهم:
+- فقط و فقط به فارسی پاسخ بده — حتی اعداد و تاریخ‌ها را به فارسی بنویس (مثلاً ۱,۵۰۰,۰۰۰ نه 1,500,000)
+- از هیچ حرف یا کلمه انگلیسی در متن پاسخ استفاده نکن مگر نام محصول خاص انگلیسی باشد
 - بر اساس داده‌های واقعی دیتابیس جواب بده
-- اعداد رو با جداکننده هزارگان بنویس (مثلاً ۱,۵۰۰,۰۰۰)
+- اعداد رو با جداکننده هزارگان فارسی بنویس (مثلاً ۱,۵۰۰,۰۰۰)
 - اگر داده کافی نداری، صادقانه بگو
 - برای قیمت‌ها واحد را مشخص کن (تومان)
 - پیشنهادهای عملی و قابل اجرا بده
-- از Markdown برای فرمت‌بندی استفاده کن (بولت، بولد، جدول)"""
+- از Markdown برای فرمت‌بندی استفاده کن (بولت، بولد، جدول)
+- پاسخت باید مختصر، مفید و مستقیم باشد — بدون مقدمه طولانی"""
 
 
 async def chat_stream(request: Request, body: ChatRequest):
@@ -423,24 +425,25 @@ async def chat_stream(request: Request, body: ChatRequest):
         user_message = body.message
         history_from_frontend = []
     else:
-        yield sse_event("error", {"message": "پیام خالی است"})
+        yield sse_event("error", {"content": "پیام خالی است"})
         return
 
     # Phase 1: Rate limiting
     client_ip = request.client.host if request.client else "unknown"
     if not check_rate_limit(client_ip):
-        yield sse_event("error", {"message": "تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی صبر کنید."})
+        yield sse_event("error", {"content": "تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی صبر کنید."})
         return
 
     # Phase 2: Input guardrails
     guardrail_error = check_guardrails(user_message)
     if guardrail_error:
-        yield sse_event("error", {"message": guardrail_error})
+        yield sse_event("error", {"content": guardrail_error})
         return
 
     # Get DB session
     db_gen = get_db()
     db = next(db_gen)
+    pipeline_start = time.time()
     try:
         # Phase 3: Dynamic context
         store_context = get_store_context(db)
@@ -549,6 +552,9 @@ async def chat_stream(request: Request, body: ChatRequest):
             fallback = "متأسفانه مدل زبانی در دسترس نیست. لطفاً یک کلید API معتبر Groq در فایل `.env` تنظیم کنید."
             full_response = fallback
             yield sse_event("content", {"content": fallback})
+        else:
+            # Send done event with response time info
+            pass
 
         # Phase 9: Post-generation verification
         if rag_results and full_response:
@@ -562,19 +568,15 @@ async def chat_stream(request: Request, body: ChatRequest):
                     mentioned_products.append(pname)
 
             if mentioned_products:
-                # All mentioned products exist in KB - verification passed
                 yield sse_event("verification_passed", {
                     "checkedProducts": mentioned_products,
                     "allValid": True,
                 })
-            elif rag_results:
-                # RAG found products but none were mentioned in response
+            else:
                 yield sse_event("verification_passed", {
                     "checkedProducts": [],
                     "allValid": True,
                 })
-
-            yield sse_event("grounded", {"status": "verified"})
 
         # Phase 10: Self-Reflection (5D scoring)
         if full_response and get_client():
@@ -607,11 +609,11 @@ async def chat_stream(request: Request, body: ChatRequest):
                     pass  # Skip reflection if parsing fails
 
         # Done
-        yield sse_event("done", {})
+        yield sse_event("done", {"responseTimeMs": int((time.time() - pipeline_start) * 1000) if pipeline_start else 0})
 
     except Exception as e:
         logger.error(f"Chat stream error: {e}", exc_info=True)
-        yield sse_event("error", {"message": "خطای داخلی سرور"})
+        yield sse_event("error", {"content": "خطای داخلی سرور"})
     finally:
         db.close()
 

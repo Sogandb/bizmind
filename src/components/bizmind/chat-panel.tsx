@@ -331,6 +331,11 @@ function MessageBubble({ message }: { message: Message }) {
           <div className="flex flex-wrap items-center gap-1.5 mt-1">
             <VerificationBadge verification={message.verification || undefined} />
             <ReflectionBadge reflection={message.reflection} />
+            {message.responseTimeMs && (
+              <span className="text-[10px] text-muted-foreground/30">
+                {(message.responseTimeMs / 1000).toFixed(1)}ثانیه
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -347,6 +352,7 @@ function StreamingBubble({
   reflection,
   retrievedProducts,
   verification,
+  elapsedSec = 0,
 }: {
   content: string;
   steps: ThinkingStep[];
@@ -354,6 +360,7 @@ function StreamingBubble({
   reflection: Reflection | null;
   retrievedProducts: RetrievedProduct[];
   verification: VerificationResult | null;
+  elapsedSec?: number;
 }) {
   return (
     <div className="flex justify-start mb-4">
@@ -387,6 +394,9 @@ function StreamingBubble({
               <span className="w-1.5 h-1.5 rounded-full bg-sky-400/60 animate-bounce" style={{ animationDelay: '150ms' }} />
               <span className="w-1.5 h-1.5 rounded-full bg-sky-400/60 animate-bounce" style={{ animationDelay: '300ms' }} />
             </div>
+            {elapsedSec > 0 && (
+              <span className="text-[10px] text-muted-foreground/40 mr-1">{elapsedSec}ث</span>
+            )}
           </div>
         )}
 
@@ -406,6 +416,14 @@ export function ChatPanel() {
   const [input, setInput] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  // Elapsed timer
+  useEffect(() => {
+    if (!isProcessing) { setElapsedSec(0); return; }
+    const timer = setInterval(() => setElapsedSec(s => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [isProcessing]);
 
   const {
     messages,
@@ -450,6 +468,7 @@ export function ChatPanel() {
       setInput('');
       setProcessing(true);
       clearStreamState();
+      const startTime = Date.now();
 
       try {
         const allMessages = [...useChatStore.getState().messages, userMsg]
@@ -507,6 +526,22 @@ export function ChatPanel() {
               }
 
               switch (currentEvent) {
+                case 'error': {
+                  const errMsg = typeof data === 'string' ? data : (data as { content?: string }).content || (data as { message?: string }).message || 'خطای ناشناخته';
+                  addMessage({
+                    id: crypto.randomUUID(),
+                    role: 'assistant',
+                    content: `⚠️ ${errMsg}`,
+                    timestamp: Date.now(),
+                    thinkingSteps: [...useChatStore.getState().streamingSteps],
+                    isError: true,
+                    responseTimeMs: Date.now() - startTime,
+                  });
+                  finalContent = '';
+                  finalized = true;
+                  break;
+                }
+
                 case 'thinking':
                   addStreamStep(data as ThinkingStep);
                   break;
@@ -553,26 +588,15 @@ export function ChatPanel() {
                   setStreamReflection(data as Reflection);
                   break;
 
-                case 'error':
-                  addMessage({
-                    id: crypto.randomUUID(),
-                    role: 'assistant',
-                    content: (data as { content: string }).content,
-                    timestamp: Date.now(),
-                    thinkingSteps: [...useChatStore.getState().streamingSteps],
-                    isError: true,
-                  });
-                  finalContent = '';
-                  finalized = true;
-                  break;
-
-                case 'done':
+                case 'done': {
+                  const responseTimeMs = (data as { responseTimeMs?: number }).responseTimeMs || (Date.now() - startTime);
                   if (finalContent) {
                     addMessage({
                       id: crypto.randomUUID(),
                       role: 'assistant',
                       content: finalContent,
                       timestamp: Date.now(),
+                      responseTimeMs,
                       toolCalls: [...useChatStore.getState().streamingToolCalls],
                       thinkingSteps: [...useChatStore.getState().streamingSteps],
                       reflection: useChatStore.getState().streamingReflection,
@@ -583,6 +607,7 @@ export function ChatPanel() {
                   setProcessing(false);
                   finalized = true;
                   break;
+                }
               }
             }
           }
@@ -711,6 +736,7 @@ export function ChatPanel() {
                 reflection={streamingReflection}
                 retrievedProducts={streamingRetrievedProducts}
                 verification={streamingVerification}
+                elapsedSec={elapsedSec}
               />
             )}
             <div ref={messagesEndRef} />

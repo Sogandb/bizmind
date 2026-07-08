@@ -43,6 +43,7 @@ export interface Message {
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
+  responseTimeMs?: number;
   toolCalls?: ToolCall[];
   thinkingSteps?: ThinkingStep[];
   reflection?: Reflection;

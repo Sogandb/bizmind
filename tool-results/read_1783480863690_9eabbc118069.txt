@@ -1,0 +1,747 @@
+     1→     1→'use client';
+     2→     2→
+     3→     3→import { useState, useEffect, useRef, useCallback } from 'react';
+     4→     4→import { Button } from '@/components/ui/button';
+     5→     5→import { Textarea } from '@/components/ui/textarea';
+     6→     6→import { Badge } from '@/components/ui/badge';
+     7→     7→import ReactMarkdown from 'react-markdown';
+     8→     8→import {
+     9→     9→  Collapsible,
+    10→    10→  CollapsibleContent,
+    11→    11→  CollapsibleTrigger,
+    12→    12→} from '@/components/ui/collapsible';
+    13→    13→import {
+    14→    14→  Send,
+    15→    15→  Sparkles,
+    16→    16→  Package,
+    17→    17→  AlertTriangle,
+    18→    18→  FileText,
+    19→    19→  ChevronDown,
+    20→    20→  Wrench,
+    21→    21→  Brain,
+    22→    22→  Database,
+    23→    23→  Trash2,
+    24→    24→  Loader2,
+    25→    25→  Zap,
+    26→    26→  TrendingUp,
+    27→    27→  BarChart3,
+    28→    28→  Shield,
+    29→    29→  RotateCcw,
+    30→    30→  Search,
+    31→    31→  CheckCircle2,
+    32→    32→  XCircle,
+    33→    33→  Eye,
+    34→    34→} from 'lucide-react';
+    35→    35→import {
+    36→    36→  useChatStore,
+    37→    37→  type Message,
+    38→    38→  type ThinkingStep,
+    39→    39→  type ToolCall,
+    40→    40→  type Reflection,
+    41→    41→  type RetrievedProduct,
+    42→    42→  type VerificationResult,
+    43→    43→} from '@/store/chat-store';
+    44→    44→import { toast } from 'sonner';
+    45→    45→
+    46→    46→// ─── Suggested Prompts ──────────────────────────────────
+    47→    47→
+    48→    48→const suggestedPrompts = [
+    49→    49→  { label: 'پرفروش‌ترین‌ها', icon: Sparkles, query: 'محصولات پرفروش این ماه چه هستند؟', color: 'text-amber-400' },
+    50→    50→  { label: 'موجودی انبار', icon: Package, query: 'وضعیت موجودی انبار را نشان بده', color: 'text-emerald-400' },
+    51→    51→  { label: 'هشدارهای موجودی', icon: AlertTriangle, query: 'محصولاتی که زیر حد هشدار هستند رو بگو', color: 'text-red-400' },
+    52→    52→  { label: 'خلاصه فروش', icon: FileText, query: 'خلاصه عملکرد فروش این ماه چیست؟', color: 'text-sky-400' },
+    53→    53→  { label: 'روند درآمد', icon: TrendingUp, query: 'روند درآمد ۶ ماه اخیر چگونه بوده؟', color: 'text-violet-400' },
+    54→    54→  { label: 'پیشنهاد سفارش', icon: BarChart3, query: 'چه محصولاتی رو باید سفارش بدم؟', color: 'text-orange-400' },
+    55→    55→];
+    56→    56→
+    57→    57→// ─── Step Icons & Colors (extended for RAG) ──────────────
+    58→    58→
+    59→    59→function getStepIcon(step: string) {
+    60→    60→  // RAG steps
+    61→    61→  if (step.startsWith('rag_')) {
+    62→    62→    if (step.includes('plan')) return Search;
+    63→    63→    if (step.includes('retrieve')) return Database;
+    64→    64→    if (step.includes('evaluat')) return Eye;
+    65→    65→    if (step.includes('re_retrieve') || step.includes('skip')) return Search;
+    66→    66→    if (step.includes('error')) return AlertTriangle;
+    67→    67→    if (step.includes('react')) return RotateCcw;
+    68→    68→    return Search;
+    69→    69→  }
+    70→    70→  if (step === 'verify' || step === 'grounding') return Shield;
+    71→    71→  if (step.includes('react_observe') || step.includes('react_plan')) return Brain;
+    72→    72→  switch (step) {
+    73→    73→    case 'context': return Shield;
+    74→    74→    case 'memory': return Database;
+    75→    75→    case 'analyze': case 'generate': return Brain;
+    76→    76→    case 'tool_call': case 'fetching': return Wrench;
+    77→    77→    case 'tool_result': return Database;
+    78→    78→    case 'reflect': return RotateCcw;
+    79→    79→    case 'refine': return Brain;
+    80→    80→    case 'error': return AlertTriangle;
+    81→    81→    default: return Zap;
+    82→    82→  }
+    83→    83→}
+    84→    84→
+    85→    85→function getStepColor(step: string) {
+    86→    86→  // RAG steps — purple/violet family
+    87→    87→  if (step.startsWith('rag_')) {
+    88→    88→    if (step.includes('plan')) return 'text-violet-400';
+    89→    89→    if (step.includes('retrieve')) return 'text-fuchsia-400';
+    90→    90→    if (step.includes('evaluat')) return 'text-violet-300';
+    91→    91→    if (step.includes('skip')) return 'text-muted-foreground/60';
+    92→    92→    if (step.includes('error')) return 'text-red-400';
+    93→    93→    return 'text-violet-400';
+    94→    94→  }
+    95→    95→  if (step === 'verify') return 'text-emerald-400';
+    96→    96→  if (step === 'grounding') return 'text-red-400';
+    97→    97→  if (step.includes('react_observe')) return 'text-amber-300';
+    98→    98→  if (step.includes('react_plan')) return 'text-amber-400';
+    99→    99→  switch (step) {
+   100→   100→    case 'context': return 'text-violet-400';
+   101→   101→    case 'memory': return 'text-emerald-400';
+   102→   102→    case 'analyze': return 'text-sky-400';
+   103→   103→    case 'tool_call': case 'fetching': return 'text-amber-400';
+   104→   104→    case 'tool_result': return 'text-emerald-400';
+   105→   105→    case 'generate': return 'text-violet-400';
+   106→   106→    case 'reflect': return 'text-amber-300';
+   107→   107→    case 'refine': return 'text-amber-400';
+   108→   108→    case 'complete': return 'text-emerald-400';
+   109→   109→    case 'error': return 'text-red-400';
+   110→   110→    default: return 'text-muted-foreground';
+   111→   111→  }
+   112→   112→}
+   113→   113→
+   114→   114→// ─── Thinking Chain ─────────────────────────────────────
+   115→   115→
+   116→   116→function ThinkingChain({ steps }: { steps: ThinkingStep[] }) {
+   117→   117→  if (!steps || steps.length === 0) return null;
+   118→   118→  // Separate RAG steps from other steps for visual grouping
+   119→   119→  const ragSteps = steps.filter(s => s.step.startsWith('rag_') || s.step === 'verify' || s.step === 'grounding');
+   120→   120→  const otherSteps = steps.filter(s => !s.step.startsWith('rag_') && s.step !== 'verify' && s.step !== 'grounding');
+   121→   121→
+   122→   122→  return (
+   123→   123→    <Collapsible className="mb-3">
+   124→   124→      <CollapsibleTrigger className="flex items-center gap-2 text-xs text-muted-foreground/80 hover:text-sky-400 transition-colors group w-full">
+   125→   125→        <Brain className="w-3.5 h-3.5 text-sky-400/70" />
+   126→   126→        <span>Agent Chain ({steps.length} steps)</span>
+   127→   127→        {ragSteps.length > 0 && (
+   128→   128→          <Badge variant="outline" className="text-[8px] px-1 py-0 h-3 border-violet-400/25 text-violet-400/70">
+   129→   129→            RAG
+   130→   130→          </Badge>
+   131→   131→        )}
+   132→   132→        <ChevronDown className="w-3 h-3 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+   133→   133→      </CollapsibleTrigger>
+   134→   134→      <CollapsibleContent className="mt-2 mr-5 space-y-1.5 border-r border-sky-400/20 pr-3">
+   135→   135→        {steps.map((s, i) => {
+   136→   136→          const Icon = getStepIcon(s.step);
+   137→   137→          const color = getStepColor(s.step);
+   138→   138→          return (
+   139→   139→            <div key={i} className="flex items-start gap-2 text-[11px]">
+   140→   140→              <Icon className={`w-3 h-3 mt-0.5 shrink-0 ${color}`} />
+   141→   141→              <span className="text-muted-foreground/90">{s.text}</span>
+   142→   142→            </div>
+   143→   143→          );
+   144→   144→        })}
+   145→   145→      </CollapsibleContent>
+   146→   146→    </Collapsible>
+   147→   147→  );
+   148→   148→}
+   149→   149→
+   150→   150→// ─── Tool Call Card ─────────────────────────────────────
+   151→   151→
+   152→   152→function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
+   153→   153→  return (
+   154→   154→    <Collapsible className="mt-1.5">
+   155→   155→      <CollapsibleTrigger className="w-full flex items-center gap-2 p-1.5 rounded-lg bg-sky-400/5 border border-sky-400/10 hover:border-sky-400/25 transition-all group">
+   156→   156→        <div className="w-4 h-4 rounded bg-sky-400/10 flex items-center justify-center">
+   157→   157→          <Database className="w-2.5 h-2.5 text-sky-400" />
+   158→   158→        </div>
+   159→   159→        <span className="text-[10px] text-foreground/70 font-medium flex-1 text-right">{toolCall.tool}</span>
+   160→   160→        {toolCall.duration != null && (
+   161→   161→          <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-3.5 border-sky-400/20 text-sky-400/70">
+   162→   162→            {toolCall.duration}ms
+   163→   163→          </Badge>
+   164→   164→        )}
+   165→   165→        <ChevronDown className="w-2.5 h-2.5 text-muted-foreground/50 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+   166→   166→      </CollapsibleTrigger>
+   167→   167→      <CollapsibleContent className="mt-1">
+   168→   168→        <div className="p-1.5 rounded-lg bg-[#0a0f1a] border border-sky-400/10 text-[10px] font-mono text-muted-foreground/70 max-h-28 overflow-y-auto leading-relaxed">
+   169→   169→          {toolCall.result ? toolCall.result.slice(0, 400) : '—'}
+   170→   170→          {toolCall.result && toolCall.result.length > 400 && '...'}
+   171→   171→        </div>
+   172→   172→      </CollapsibleContent>
+   173→   173→    </Collapsible>
+   174→   174→  );
+   175→   175→}
+   176→   176→
+   177→   177→// ─── RAG Retrieved Products Card ────────────────────────
+   178→   178→
+   179→   179→function RetrievedProductsCard({ products, isLive }: { products: RetrievedProduct[]; isLive?: boolean }) {
+   180→   180→  if (!products || products.length === 0) return null;
+   181→   181→
+   182→   182→  const matchTypeColor: Record<string, string> = {
+   183→   183→    exact_name: 'text-emerald-400',
+   184→   184→    name_partial: 'text-sky-400',
+   185→   185→    category: 'text-amber-400',
+   186→   186→    keyword: 'text-violet-400',
+   187→   187→    semantic: 'text-muted-foreground',
+   188→   188→  };
+   189→   189→
+   190→   190→  return (
+   191→   191→    <Collapsible className="mt-2">
+   192→   192→      <CollapsibleTrigger className="w-full flex items-center gap-2 p-2 rounded-lg bg-violet-400/5 border border-violet-400/15 hover:border-violet-400/30 transition-all group">
+   193→   193→        <Search className="w-3.5 h-3.5 text-violet-400" />
+   194→   194→        <span className="text-[10px] text-violet-300/90 font-medium flex-1 text-right">
+   195→   195→          RAG: {products.length} محصول بازیابی شد
+   196→   196→        </span>
+   197→   197→        {isLive && (
+   198→   198→          <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
+   199→   199→        )}
+   200→   200→        <ChevronDown className="w-2.5 h-2.5 text-muted-foreground/50 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+   201→   201→      </CollapsibleTrigger>
+   202→   202→      <CollapsibleContent className="mt-1.5">
+   203→   203→        <div className="space-y-1">
+   204→   204→          {products.map((p, i) => (
+   205→   205→            <div key={i} className="flex items-center justify-between p-1.5 rounded-lg bg-[#0a0f1a]/80 border border-violet-400/8">
+   206→   206→              <div className="flex items-center gap-2 flex-1 min-w-0">
+   207→   207→                <span className="text-[9px] text-muted-foreground/50 w-4">{i + 1}.</span>
+   208→   208→                <div className="min-w-0 flex-1">
+   209→   209→                  <span className="text-[10px] text-foreground/80 font-medium block truncate">{p.name}</span>
+   210→   210→                  <span className="text-[9px] text-muted-foreground/50">{p.category} · {p.price.toLocaleString()} ت/{p.unit}</span>
+   211→   211→                </div>
+   212→   212→              </div>
+   213→   213→              <div className="flex items-center gap-1.5 shrink-0">
+   214→   214→                <span className={`text-[8px] font-medium ${matchTypeColor[p.matchType] || 'text-muted-foreground'}`}>
+   215→   215→                  {p.matchType}
+   216→   216→                </span>
+   217→   217→                <Badge variant="outline" className="text-[8px] px-1 py-0 h-3 border-violet-400/15 text-violet-400/60">
+   218→   218→                  {p.score.toFixed(1)}
+   219→   219→                </Badge>
+   220→   220→              </div>
+   221→   221→            </div>
+   222→   222→          ))}
+   223→   223→        </div>
+   224→   224→      </CollapsibleContent>
+   225→   225→    </Collapsible>
+   226→   226→  );
+   227→   227→}
+   228→   228→
+   229→   229→// ─── Verification Badge ─────────────────────────────────
+   230→   230→
+   231→   231→function VerificationBadge({ verification }: { verification: VerificationResult | undefined }) {
+   232→   232→  if (!verification) return null;
+   233→   233→
+   234→   234→  if (verification.passed) {
+   235→   235→    return (
+   236→   236→      <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-400/8 border border-emerald-400/15">
+   237→   237→        <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+   238→   238→        <span className="text-[9px] text-emerald-400/90">Grounding Verified</span>
+   239→   239→      </div>
+   240→   240→    );
+   241→   241→  }
+   242→   242→
+   243→   243→  return (
+   244→   244→    <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-red-400/8 border border-red-400/15">
+   245→   245→      <XCircle className="w-3 h-3 text-red-400" />
+   246→   246→      <span className="text-[9px] text-red-400/90">
+   247→   247→        Grounding Fixed
+   248→   248→        {verification.hallucinatedProducts && verification.hallucinatedProducts.length > 0 && (
+   249→   249→          <span className="text-red-400/60 mr-1">({verification.hallucinatedProducts.join(', ')})</span>
+   250→   250→        )}
+   251→   251→      </span>
+   252→   252→      {verification.wasGrounded && (
+   253→   253→        <Badge variant="outline" className="text-[8px] px-1 py-0 h-3 border-amber-400/25 text-amber-400 ml-1">
+   254→   254→          auto-fixed
+   255→   255→        </Badge>
+   256→   256→      )}
+   257→   257→    </div>
+   258→   258→  );
+   259→   259→}
+   260→   260→
+   261→   261→// ─── Reflection Badge ───────────────────────────────────
+   262→   262→
+   263→   263→function ReflectionBadge({ reflection }: { reflection: Reflection | undefined }) {
+   264→   264→  if (!reflection) return null;
+   265→   265→  const color = reflection.score >= 80 ? 'text-emerald-400' : reflection.score >= 65 ? 'text-amber-400' : 'text-red-400';
+   266→   266→  const bgColor = reflection.score >= 80 ? 'bg-emerald-400/10 border-emerald-400/20' : reflection.score >= 65 ? 'bg-amber-400/10 border-amber-400/20' : 'bg-red-400/10 border-red-400/20';
+   267→   267→
+   268→   268→  return (
+   269→   269→    <div className={`mt-2 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${bgColor}`}>
+   270→   270→      {reflection.improved ? (
+   271→   271→        <RotateCcw className={`w-3 h-3 ${color}`} />
+   272→   272→      ) : (
+   273→   273→        <Shield className={`w-3 h-3 ${color}`} />
+   274→   274→      )}
+   275→   275→      <span className={`text-[10px] font-medium ${color}`}>
+   276→   276→        Quality: {reflection.score}/100
+   277→   277→      </span>
+   278→   278→      {reflection.scores && (
+   279→   279→        <span className="text-[8px] text-muted-foreground/50 mr-1 hidden sm:inline">
+   280→   280→          A:{reflection.scores.accuracy} R:{reflection.scores.relevance} G:{reflection.scores.grounding}
+   281→   281→        </span>
+   282→   282→      )}
+   283→   283→      {reflection.improved && (
+   284→   284→        <Badge variant="outline" className="text-[9px] px-1 py-0 h-3.5 border-amber-400/30 text-amber-400 ml-1">
+   285→   285→          refined
+   286→   286→        </Badge>
+   287→   287→      )}
+   288→   288→    </div>
+   289→   289→  );
+   290→   290→}
+   291→   291→
+   292→   292→// ─── Message Bubble ─────────────────────────────────────
+   293→   293→
+   294→   294→function MessageBubble({ message }: { message: Message }) {
+   295→   295→  const isUser = message.role === 'user';
+   296→   296→
+   297→   297→  return (
+   298→   298→    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-4 animate-slide-up`}>
+   299→   299→      <div
+   300→   300→        className={`max-w-[88%] md:max-w-[75%] rounded-2xl ${
+   301→   301→          isUser
+   302→   302→            ? 'bg-sky-400/12 border border-sky-400/15 px-4 py-3'
+   303→   303→            : 'bg-[#111827] border border-[#1f2937] px-4 py-3'
+   304→   304→        }`}
+   305→   305→      >
+   306→   306→        {!isUser && message.thinkingSteps && message.thinkingSteps.length > 0 && (
+   307→   307→          <ThinkingChain steps={message.thinkingSteps} />
+   308→   308→        )}
+   309→   309→
+   310→   310→        {/* RAG retrieved products */}
+   311→   311→        {!isUser && message.retrievedProducts && message.retrievedProducts.length > 0 && (
+   312→   312→          <RetrievedProductsCard products={message.retrievedProducts} />
+   313→   313→        )}
+   314→   314→
+   315→   315→        {isUser ? (
+   316→   316→          <p className="text-sm leading-7 whitespace-pre-wrap">{message.content}</p>
+   317→   317→        ) : message.isError ? (
+   318→   318→          <div className="text-sm leading-7 whitespace-pre-wrap text-red-400/90">{message.content}</div>
+   319→   319→        ) : (
+   320→   320→          <div className="prose prose-sm prose-invert max-w-none prose-p:leading-7 prose-headings:text-foreground prose-strong:text-foreground prose-li:marker:text-sky-400 prose-code:text-sky-300 prose-code:before:content-none prose-code:after:content-none">
+   321→   321→            <ReactMarkdown>{message.content}</ReactMarkdown>
+   322→   322→          </div>
+   323→   323→        )}
+   324→   324→
+   325→   325→        {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
+   326→   326→          <div className="space-y-1">{message.toolCalls.map((tc, i) => <ToolCallCard key={i} toolCall={tc} />)}</div>
+   327→   327→        )}
+   328→   328→
+   329→   329→        {/* Verification + Reflection badges */}
+   330→   330→        {!isUser && (
+   331→   331→          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+   332→   332→            <VerificationBadge verification={message.verification || undefined} />
+   333→   333→            <ReflectionBadge reflection={message.reflection} />
+   334→   334→          </div>
+   335→   335→        )}
+   336→   336→      </div>
+   337→   337→    </div>
+   338→   338→  );
+   339→   339→}
+   340→   340→
+   341→   341→// ─── Live Streaming Bubble (shown while processing) ─────
+   342→   342→
+   343→   343→function StreamingBubble({
+   344→   344→  content,
+   345→   345→  steps,
+   346→   346→  toolCalls,
+   347→   347→  reflection,
+   348→   348→  retrievedProducts,
+   349→   349→  verification,
+   350→   350→}: {
+   351→   351→  content: string;
+   352→   352→  steps: ThinkingStep[];
+   353→   353→  toolCalls: ToolCall[];
+   354→   354→  reflection: Reflection | null;
+   355→   355→  retrievedProducts: RetrievedProduct[];
+   356→   356→  verification: VerificationResult | null;
+   357→   357→}) {
+   358→   358→  return (
+   359→   359→    <div className="flex justify-start mb-4">
+   360→   360→      <div className="max-w-[88%] md:max-w-[75%] bg-[#111827] border border-[#1f2937] rounded-2xl px-4 py-3">
+   361→   361→        {/* Live thinking steps */}
+   362→   362→        {steps.length > 0 && <ThinkingChain steps={steps} />}
+   363→   363→
+   364→   364→        {/* Live RAG retrieved products */}
+   365→   365→        {retrievedProducts.length > 0 && (
+   366→   366→          <RetrievedProductsCard products={retrievedProducts} isLive />
+   367→   367→        )}
+   368→   368→
+   369→   369→        {/* Live tool calls */}
+   370→   370→        {toolCalls.length > 0 && (
+   371→   371→          <div className="space-y-1">{toolCalls.map((tc, i) => <ToolCallCard key={i} toolCall={tc} />)}</div>
+   372→   372→        )}
+   373→   373→
+   374→   374→        {/* Streaming content */}
+   375→   375→        {content && (
+   376→   376→          <div className="prose prose-sm prose-invert max-w-none prose-p:leading-7 prose-headings:text-foreground prose-strong:text-foreground prose-li:marker:text-sky-400">
+   377→   377→            <ReactMarkdown>{content}</ReactMarkdown>
+   378→   378→          </div>
+   379→   379→        )}
+   380→   380→
+   381→   381→        {/* Typing indicator (when no content yet) */}
+   382→   382→        {!content && (
+   383→   383→          <div className="flex items-center gap-2 py-1">
+   384→   384→            <Loader2 className="w-3.5 h-3.5 text-sky-400 animate-spin" />
+   385→   385→            <div className="flex gap-1">
+   386→   386→              <span className="w-1.5 h-1.5 rounded-full bg-sky-400/60 animate-bounce" style={{ animationDelay: '0ms' }} />
+   387→   387→              <span className="w-1.5 h-1.5 rounded-full bg-sky-400/60 animate-bounce" style={{ animationDelay: '150ms' }} />
+   388→   388→              <span className="w-1.5 h-1.5 rounded-full bg-sky-400/60 animate-bounce" style={{ animationDelay: '300ms' }} />
+   389→   389→            </div>
+   390→   390→          </div>
+   391→   391→        )}
+   392→   392→
+   393→   393→        {/* Live verification + reflection */}
+   394→   394→        <div className="flex flex-wrap items-center gap-1.5">
+   395→   395→          {verification && <VerificationBadge verification={verification} />}
+   396→   396→          <ReflectionBadge reflection={reflection} />
+   397→   397→        </div>
+   398→   398→      </div>
+   399→   399→    </div>
+   400→   400→  );
+   401→   401→}
+   402→   402→
+   403→   403→// ─── Main Chat Panel ────────────────────────────────────
+   404→   404→
+   405→   405→export function ChatPanel() {
+   406→   406→  const [input, setInput] = useState('');
+   407→   407→  const messagesEndRef = useRef<HTMLDivElement>(null);
+   408→   408→  const abortRef = useRef<AbortController | null>(null);
+   409→   409→
+   410→   410→  const {
+   411→   411→    messages,
+   412→   412→    isProcessing,
+   413→   413→    streamingContent,
+   414→   414→    streamingSteps,
+   415→   415→    streamingToolCalls,
+   416→   416→    streamingReflection,
+   417→   417→    streamingRetrievedProducts,
+   418→   418→    streamingVerification,
+   419→   419→    addMessage,
+   420→   420→    setProcessing,
+   421→   421→    appendStreamContent,
+   422→   422→    addStreamStep,
+   423→   423→    addStreamToolCall,
+   424→   424→    setStreamReflection,
+   425→   425→    setStreamRetrievedProducts,
+   426→   426→    setStreamVerification,
+   427→   427→    clearStreamState,
+   428→   428→    replaceStreamContent,
+   429→   429→    clearMessages,
+   430→   430→  } = useChatStore();
+   431→   431→
+   432→   432→  // Auto-scroll
+   433→   433→  useEffect(() => {
+   434→   434→    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+   435→   435→  }, [messages, streamingContent, streamingSteps, streamingToolCalls, streamingRetrievedProducts]);
+   436→   436→
+   437→   437→  // ── SSE Stream Reader ──
+   438→   438→  const sendMessage = useCallback(
+   439→   439→    async (text: string) => {
+   440→   440→      const content = text.trim();
+   441→   441→      if (!content || isProcessing) return;
+   442→   442→
+   443→   443→      const userMsg: Message = {
+   444→   444→        id: crypto.randomUUID(),
+   445→   445→        role: 'user',
+   446→   446→        content,
+   447→   447→        timestamp: Date.now(),
+   448→   448→      };
+   449→   449→      addMessage(userMsg);
+   450→   450→      setInput('');
+   451→   451→      setProcessing(true);
+   452→   452→      clearStreamState();
+   453→   453→
+   454→   454→      try {
+   455→   455→        const allMessages = [...useChatStore.getState().messages, userMsg]
+   456→   456→          .slice(-30)
+   457→   457→          .map((m) => ({ role: m.role, content: m.content }));
+   458→   458→
+   459→   459→        abortRef.current = new AbortController();
+   460→   460→
+   461→   461→        const res = await fetch('/api/chat', {
+   462→   462→          method: 'POST',
+   463→   463→          headers: { 'Content-Type': 'application/json' },
+   464→   464→          body: JSON.stringify({ messages: allMessages }),
+   465→   465→          signal: abortRef.current.signal,
+   466→   466→        });
+   467→   467→
+   468→   468→        if (!res.ok) {
+   469→   469→          const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+   470→   470→          // Support both our custom {error:...} and FastAPI's {detail:[...]} formats
+   471→   471→          const errMsg = errBody.error
+   472→   472→            || (Array.isArray(errBody.detail) ? errBody.detail.map((d: {msg: string}) => d.msg).join(', ') : null)
+   473→   473→            || (typeof errBody.detail === 'string' ? errBody.detail : null)
+   474→   474→            || `HTTP ${res.status}`;
+   475→   475→          throw new Error(errMsg);
+   476→   476→        }
+   477→   477→
+   478→   478→        const reader = res.body?.getReader();
+   479→   479→        if (!reader) throw new Error('No response body');
+   480→   480→
+   481→   481→        const decoder = new TextDecoder();
+   482→   482→        let buffer = '';
+   483→   483→        let currentEvent = '';
+   484→   484→        let finalContent = '';
+   485→   485→        let finalized = false;
+   486→   486→        let retrievedProducts: RetrievedProduct[] = [];
+   487→   487→        let verification: VerificationResult | null = null;
+   488→   488→
+   489→   489→        while (true) {
+   490→   490→          const { done, value } = await reader.read();
+   491→   491→          if (done) break;
+   492→   492→
+   493→   493→          buffer += decoder.decode(value, { stream: true });
+   494→   494→          const lines = buffer.split('\n');
+   495→   495→          buffer = lines.pop() || '';
+   496→   496→
+   497→   497→          for (const line of lines) {
+   498→   498→            if (line.startsWith('event: ')) {
+   499→   499→              currentEvent = line.slice(7).trim();
+   500→   500→            } else if (line.startsWith('data: ') && currentEvent) {
+   501→   501→              const dataStr = line.slice(6);
+   502→   502→              let data: unknown;
+   503→   503→              try {
+   504→   504→                data = JSON.parse(dataStr);
+   505→   505→              } catch {
+   506→   506→                continue;
+   507→   507→              }
+   508→   508→
+   509→   509→              switch (currentEvent) {
+   510→   510→                case 'thinking':
+   511→   511→                  addStreamStep(data as ThinkingStep);
+   512→   512→                  break;
+   513→   513→
+   514→   514→                case 'retrieval':
+   515→   515→                  retrievedProducts = (data as { products: RetrievedProduct[] }).products;
+   516→   516→                  setStreamRetrievedProducts(retrievedProducts);
+   517→   517→                  break;
+   518→   518→
+   519→   519→                case 'tool_call':
+   520→   520→                  addStreamToolCall(data as ToolCall);
+   521→   521→                  break;
+   522→   522→
+   523→   523→                case 'content': {
+   524→   524→                  const text = typeof data === 'string' ? data : (data as { content?: string }).content || '';
+   525→   525→                  appendStreamContent(text);
+   526→   526→                  finalContent += text;
+   527→   527→                  break;
+   528→   528→                }
+   529→   529→
+   530→   530→                case 'grounded':
+   531→   531→                  // Grounding fix applied
+   532→   532→                  replaceStreamContent((data as { content: string }).content);
+   533→   533→                  finalContent = (data as { content: string }).content;
+   534→   534→                  verification = {
+   535→   535→                    passed: false,
+   536→   536→                    hallucinatedProducts: (data as { hallucinatedProducts: string[] }).hallucinatedProducts,
+   537→   537→                    wasGrounded: true,
+   538→   538→                  };
+   539→   539→                  setStreamVerification(verification);
+   540→   540→                  break;
+   541→   541→
+   542→   542→                case 'verification_passed':
+   543→   543→                  verification = { passed: true };
+   544→   544→                  setStreamVerification(verification);
+   545→   545→                  break;
+   546→   546→
+   547→   547→                case 'refined':
+   548→   548→                  replaceStreamContent((data as { content: string }).content);
+   549→   549→                  finalContent = (data as { content: string }).content;
+   550→   550→                  break;
+   551→   551→
+   552→   552→                case 'reflection':
+   553→   553→                  setStreamReflection(data as Reflection);
+   554→   554→                  break;
+   555→   555→
+   556→   556→                case 'error':
+   557→   557→                  addMessage({
+   558→   558→                    id: crypto.randomUUID(),
+   559→   559→                    role: 'assistant',
+   560→   560→                    content: (data as { content: string }).content,
+   561→   561→                    timestamp: Date.now(),
+   562→   562→                    thinkingSteps: [...useChatStore.getState().streamingSteps],
+   563→   563→                    isError: true,
+   564→   564→                  });
+   565→   565→                  finalContent = '';
+   566→   566→                  finalized = true;
+   567→   567→                  break;
+   568→   568→
+   569→   569→                case 'done':
+   570→   570→                  if (finalContent) {
+   571→   571→                    addMessage({
+   572→   572→                      id: crypto.randomUUID(),
+   573→   573→                      role: 'assistant',
+   574→   574→                      content: finalContent,
+   575→   575→                      timestamp: Date.now(),
+   576→   576→                      toolCalls: [...useChatStore.getState().streamingToolCalls],
+   577→   577→                      thinkingSteps: [...useChatStore.getState().streamingSteps],
+   578→   578→                      reflection: useChatStore.getState().streamingReflection,
+   579→   579→                      retrievedProducts: retrievedProducts.length > 0 ? retrievedProducts : undefined,
+   580→   580→                      verification: verification || undefined,
+   581→   581→                    });
+   582→   582→                  }
+   583→   583→                  setProcessing(false);
+   584→   584→                  finalized = true;
+   585→   585→                  break;
+   586→   586→              }
+   587→   587→            }
+   588→   588→          }
+   589→   589→        }
+   590→   590→
+   591→   591→        // If not finalized via 'done' event
+   592→   592→        if (!finalized && finalContent) {
+   593→   593→          addMessage({
+   594→   594→            id: crypto.randomUUID(),
+   595→   595→            role: 'assistant',
+   596→   596→            content: finalContent,
+   597→   597→            timestamp: Date.now(),
+   598→   598→            toolCalls: [...useChatStore.getState().streamingToolCalls],
+   599→   599→            thinkingSteps: [...useChatStore.getState().streamingSteps],
+   600→   600→            reflection: useChatStore.getState().streamingReflection,
+   601→   601→            retrievedProducts: retrievedProducts.length > 0 ? retrievedProducts : undefined,
+   602→   602→            verification: verification || undefined,
+   603→   603→          });
+   604→   604→        }
+   605→   605→      } catch (error: unknown) {
+   606→   606→        if (error instanceof DOMException && error.name === 'AbortError') return;
+   607→   607→        const errMsg = error instanceof Error ? error.message : 'Unknown error';
+   608→   608→
+   609→   609→        addMessage({
+   610→   610→          id: crypto.randomUUID(),
+   611→   611→          role: 'assistant',
+   612→   612→          content: `⚠️ خطا در ارتباط با سرور: ${errMsg}`,
+   613→   613→          timestamp: Date.now(),
+   614→   614→          isError: true,
+   615→   615→        });
+   616→   616→      } finally {
+   617→   617→        setProcessing(false);
+   618→   618→        clearStreamState();
+   619→   619→        abortRef.current = null;
+   620→   620→      }
+   621→   621→    },
+   622→   622→    [isProcessing, addMessage, setProcessing, clearStreamState, appendStreamContent, addStreamStep, addStreamToolCall, setStreamReflection, setStreamRetrievedProducts, setStreamVerification, replaceStreamContent],
+   623→   623→  );
+   624→   624→
+   625→   625→  const handleSend = () => sendMessage(input);
+   626→   626→  const handleKeyDown = (e: React.KeyboardEvent) => {
+   627→   627→    if (e.key === 'Enter' && !e.shiftKey) {
+   628→   628→      e.preventDefault();
+   629→   629→      handleSend();
+   630→   630→    }
+   631→   631→  };
+   632→   632→
+   633→   633→  const isEmpty = messages.length === 0 && !isProcessing;
+   634→   634→
+   635→   635→  return (
+   636→   636→    <div className="flex flex-col h-[calc(100vh-3rem)]">
+   637→   637→      {/* ── Header ── */}
+   638→   638→      <div className="flex items-center justify-between mb-4 shrink-0">
+   639→   639→        <div className="flex items-center gap-3">
+   640→   640→          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400/20 to-violet-400/20 border border-sky-400/20 flex items-center justify-center">
+   641→   641→            <Zap className="w-4.5 h-4.5 text-sky-400" />
+   642→   642→          </div>
+   643→   643→          <div>
+   644→   644→            <h2 className="text-sm font-bold tracking-tight">BizMind AI</h2>
+   645→   645→            <div className="flex items-center gap-1.5">
+   646→   646→              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+   647→   647→              <span className="text-[10px] text-muted-foreground">آماده پاسخگویی</span>
+   648→   648→            </div>
+   649→   649→          </div>
+   650→   650→        </div>
+   651→   651→        {messages.length > 0 && (
+   652→   652→          <Button variant="ghost" size="sm" onClick={() => { clearMessages(); toast.success('Chat cleared'); }} className="text-xs text-muted-foreground hover:text-red-400 h-8 px-2">
+   653→   653→            <Trash2 className="w-3.5 h-3.5 ml-1" />
+   654→   654→            پاک کردن
+   655→   655→          </Button>
+   656→   656→        )}
+   657→   657→      </div>
+   658→   658→
+   659→   659→      {/* ── Suggested Prompts ── */}
+   660→   660→      <div className="flex flex-wrap gap-2 mb-4 shrink-0">
+   661→   661→        {suggestedPrompts.map((s) => {
+   662→   662→          const Icon = s.icon;
+   663→   663→          return (
+   664→   664→            <Button key={s.label} variant="outline" size="sm" disabled={isProcessing} onClick={() => sendMessage(s.query)}
+   665→   665→              className="text-[11px] gap-1.5 bg-[#111827] border-[#1f2937] hover:border-sky-400/30 hover:text-sky-400 hover:bg-sky-400/5 h-8 px-3 transition-all">
+   666→   666→              <Icon className={`w-3 h-3 ${s.color}`} />
+   667→   667→              {s.label}
+   668→   668→            </Button>
+   669→   669→          );
+   670→   670→        })}
+   671→   671→      </div>
+   672→   672→
+   673→   673→      {/* ── Messages ── */}
+   674→   674→      <div className="flex-1 overflow-y-auto px-1 min-h-0">
+   675→   675→        {isEmpty ? (
+   676→   676→          <div className="flex flex-col items-center justify-center h-full text-center space-y-6 py-12">
+   677→   677→            <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-sky-400/10 to-violet-400/10 border border-sky-400/10 flex items-center justify-center">
+   678→   678→              <Zap className="w-10 h-10 text-sky-400/80" />
+   679→   679→            </div>
+   680→   680→            <div className="space-y-3 max-w-md">
+   681→   681→              <h3 className="text-xl font-bold">سلام! من BizMind هستم 👋</h3>
+   682→   682→              <p className="text-sm text-muted-foreground leading-7">
+   683→   683→                دستیار هوشمند فروشگاه کشاورزی با سیستم RAG. هر سوال درباره محصولات، فروش و موجودی دارید بپرسید.
+   684→   684→              </p>
+   685→   685→            </div>
+   686→   686→            <div className="space-y-2 w-full max-w-sm">
+   687→   687→              {[
+   688→   688→                'نشا توت‌فرنگی دارید؟',
+   689→   689→                'بذرهای موجود رو نشون بده',
+   690→   690→                'وضعیت موجودی انبار چگونه است؟',
+   691→   691→              ].map((q, i) => (
+   692→   692→                <Button key={i} variant="ghost"
+   693→   693→                  className="w-full text-xs text-muted-foreground/80 justify-start hover:text-sky-400 hover:bg-sky-400/5 h-9 rounded-xl"
+   694→   694→                  onClick={() => sendMessage(q)}>
+   695→   695→                  <span className="text-sky-400/50 ml-2">«</span>
+   696→   696→                  {q}
+   697→   697→                </Button>
+   698→   698→              ))}
+   699→   699→            </div>
+   700→   700→          </div>
+   701→   701→        ) : (
+   702→   702→          <div className="py-2">
+   703→   703→            {messages.map((msg) => (
+   704→   704→              <MessageBubble key={msg.id} message={msg} />
+   705→   705→            ))}
+   706→   706→            {isProcessing && (
+   707→   707→              <StreamingBubble
+   708→   708→                content={streamingContent}
+   709→   709→                steps={streamingSteps}
+   710→   710→                toolCalls={streamingToolCalls}
+   711→   711→                reflection={streamingReflection}
+   712→   712→                retrievedProducts={streamingRetrievedProducts}
+   713→   713→                verification={streamingVerification}
+   714→   714→              />
+   715→   715→            )}
+   716→   716→            <div ref={messagesEndRef} />
+   717→   717→          </div>
+   718→   718→        )}
+   719→   719→      </div>
+   720→   720→
+   721→   721→      {/* ── Input ── */}
+   722→   722→      <div className="mt-4 shrink-0">
+   723→   723→        <div className="flex gap-2 items-end">
+   724→   724→          <Textarea
+   725→   725→            value={input}
+   726→   726→            onChange={(e) => setInput(e.target.value)}
+   727→   727→            onKeyDown={handleKeyDown}
+   728→   728→            placeholder="سوال خود را بنویسید..."
+   729→   729→            disabled={isProcessing}
+   730→   730→            className="min-h-[46px] max-h-36 resize-none bg-[#111827] border-[#1f2937] text-sm placeholder:text-muted-foreground/40 rounded-xl pr-4 py-3 focus:border-sky-400/40 focus:ring-sky-400/20 transition-all disabled:opacity-50"
+   731→   731→            rows={1}
+   732→   732→          />
+   733→   733→          <Button
+   734→   734→            onClick={handleSend}
+   735→   735→            disabled={!input.trim() || isProcessing}
+   736→   736→            className="h-[46px] w-[46px] rounded-xl bg-sky-400 hover:bg-sky-400/90 text-[#0a0f1a] shrink-0 disabled:opacity-30 transition-all shadow-lg shadow-sky-400/20"
+   737→   737→            size="icon">
+   738→   738→            {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+   739→   739→          </Button>
+   740→   740→        </div>
+   741→   741→        <p className="text-[10px] text-muted-foreground/30 mt-2 text-center">
+   742→   742→          BizMind AI
+   743→   743→        </p>
+   744→   744→      </div>
+   745→   745→    </div>
+   746→   746→  );
+   747→   747→}

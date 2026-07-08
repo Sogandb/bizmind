@@ -18,7 +18,10 @@ import {
   TrendingUp,
   ArrowUpLeft,
   Lightbulb,
+  ShoppingCart,
 } from 'lucide-react';
+import { QuickOrderDialog } from './quick-order-dialog';
+import { Button } from '@/components/ui/button';
 import { Bar, BarChart, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } from 'recharts';
 
 interface DashboardData {
@@ -362,16 +365,23 @@ export function HomeDashboard() {
                         <p className="text-[10px] text-muted-foreground">{item.category}</p>
                       </div>
                     </div>
-                    <Badge
-                      variant="outline"
-                      className={`text-[10px] ${
-                        item.severity === 'critical'
-                          ? 'text-danger border-danger/20'
-                          : 'text-warning border-warning/20'
-                      }`}
-                    >
-                      {item.stock.toLocaleString('fa-IR')} / {item.minStock.toLocaleString('fa-IR')}
-                    </Badge>
+                    <div className="flex items-center gap-1">
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] ${
+                          item.severity === 'critical'
+                            ? 'text-danger border-danger/20'
+                            : 'text-warning border-warning/20'
+                        }`}
+                      >
+                        {item.stock.toLocaleString('fa-IR')} / {item.minStock.toLocaleString('fa-IR')}
+                      </Badge>
+                      <QuickOrderDialog productName={item.name} category={item.category}>
+                        <Button variant="ghost" size="icon" className="w-7 h-7 text-warning/60 hover:text-warning">
+                          <ShoppingCart className="w-3.5 h-3.5" />
+                        </Button>
+                      </QuickOrderDialog>
+                    </div>
                   </div>
                 ))
               ) : (

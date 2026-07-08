@@ -17,6 +17,51 @@
 
 ---
 
+## Demo
+
+<a href="https://youtu.be/ZMJ641m3Jeg" target="_blank">
+  <img src="https://img.youtube.com/vi/ZMJ641m3Jeg/maxresdefault.jpg" alt="BizMind Demo" width="100%" style="border-radius: 12px; border: 1px solid #333;" />
+</a>
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/dashboard.png" alt="Dashboard" width="400"></td>
+    <td><img src="docs/screenshots/chatbot.png" alt="AI Chatbot" width="400"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Dashboard</b> — KPIs, revenue chart, alerts</td>
+    <td align="center"><b>AI Chatbot</b> — Persian RAG assistant</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/inventory.png" alt="Inventory" width="400"></td>
+    <td><img src="docs/screenshots/orders.png" alt="Orders" width="400"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Inventory</b> — Stock management & quick-order</td>
+    <td align="center"><b>Orders</b> — AI-powered order management</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/market-trends.png" alt="Market Trends" width="400"></td>
+    <td><img src="docs/screenshots/product-analysis.png" alt="Product Analysis" width="400"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Market Trends</b> — Trending keywords & signals</td>
+    <td align="center"><b>Product Analysis</b> — 5-dimension AI scoring</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/weekly-report.png" alt="Weekly Report" width="400"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><b>Weekly Report</b> — Auto-generated summary</td>
+  </tr>
+</table>
+
+---
+
 ## The Problem
 
 Store owners manage dozens of product categories with seasonal demand, fluctuating prices, and manual inventory tracking. The tools available today are either too complex (Excel, ERP systems) or not designed for the Iranian market — no Persian UI, no Rial pricing, no understanding of local agricultural supply chains.

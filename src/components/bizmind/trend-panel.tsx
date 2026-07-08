@@ -12,8 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Separator } from '@/components/ui/separator';
-import { TrendingUp, Sparkles, Loader2, Search, Globe, ArrowUpRight, Zap, ShoppingCart } from 'lucide-react';
-import { QuickOrderDialog } from './quick-order-dialog';
+import { TrendingUp, Sparkles, Loader2, Search, Globe, ArrowUpRight, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface TrendData {
@@ -145,13 +144,7 @@ export function TrendPanel() {
                       <span className={`text-xs tabular-nums ${kw.trend === 'up' ? 'text-success' : kw.trend === 'down' ? 'text-danger' : 'text-muted-foreground'}`}>
                         {kw.growth > 0 ? '+' : ''}{kw.growth}%
                       </span>
-                      {kw.trend === 'up' && (
-                        <QuickOrderDialog productName={kw.keyword} category="">
-                          <Button variant="ghost" size="icon" className="w-7 h-7 text-muted-foreground hover:text-sky">
-                            <ShoppingCart className="w-3.5 h-3.5" />
-                          </Button>
-                        </QuickOrderDialog>
-                      )}
+
                     </div>
                   </div>
                 ))

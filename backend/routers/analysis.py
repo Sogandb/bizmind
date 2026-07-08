@@ -52,6 +52,57 @@ REC_MAP_INTERNAL_TO_FRONTEND = {
 
 # ─── Helpers ────────────────────────────────────────────────
 
+def _clean_persian_text(text: str) -> str:
+    """Remove non-Persian characters from LLM text output.
+
+    Strips CJK, Cyrillic, Devanagari and other exotic scripts.
+    Keeps Persian/Arabic, Latin (for product names), digits, punctuation, and Markdown.
+    """
+    if not text:
+        return text
+
+    cleaned_chars = []
+    for ch in text:
+        cp = ord(ch)
+
+        # Whitespace
+        if ch in ('\n', '\r', '\t'):
+            cleaned_chars.append(ch)
+            continue
+
+        # Persian / Arabic Unicode blocks
+        if (0x0600 <= cp <= 0x06FF
+                or 0xFB50 <= cp <= 0xFDFF
+                or 0xFE70 <= cp <= 0xFEFF
+                or 0x0750 <= cp <= 0x077F):
+            cleaned_chars.append(ch)
+            continue
+
+        # Latin letters (product names like GPS, NPK)
+        if ('a' <= ch <= 'z') or ('A' <= ch <= 'Z'):
+            cleaned_chars.append(ch)
+            continue
+
+        # Digits
+        if '0' <= ch <= '9' or ch in '۰۱۲۳۴۵۶۷۸۹':
+            cleaned_chars.append(ch)
+            continue
+
+        # Punctuation, Markdown, Persian-specific marks
+        if ch in '.,;:!?؟،؛«»""\'`()[]{}#*-+=>/\\@~_|%^& ':
+            cleaned_chars.append(ch)
+            continue
+
+        # ZWNJ / ZWJ / LRM / RLM
+        if cp in (0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C):
+            cleaned_chars.append(ch)
+            continue
+
+        # Skip CJK, Cyrillic, emojis, etc.
+
+    return ''.join(cleaned_chars).strip()
+
+
 def _safe_json_parse(text: str) -> dict | list:
     """Safely parse a JSON string, returning empty dict on failure."""
     try:
@@ -501,6 +552,16 @@ def _parse_llm_response(response_text: str, fallback: dict) -> dict:
     except (TypeError, ValueError):
         pass  # keep LLM value if dimension scores aren't numeric
 
+    # Clean all text fields to remove non-Persian characters
+    text_fields = ("reasoning", "marketInsight", "analysis")
+    list_fields = ("riskFactors", "opportunities")
+    for field in text_fields:
+        if isinstance(parsed.get(field), str):
+            parsed[field] = _clean_persian_text(parsed[field])
+    for field in list_fields:
+        if isinstance(parsed.get(field), list):
+            parsed[field] = [_clean_persian_text(str(item)) for item in parsed[field]]
+
     return parsed
 
 
@@ -607,6 +668,21 @@ async def create_analysis(request: Request, db: Session = Depends(get_db)):
 
     if not product_name:
         return JSONResponse(status_code=422, content={"error": "نام محصول الزامی است"})
+
+    # Auto-detect category from DB if not provided
+    if not category:
+        try:
+            matched = (
+                db.query(Category.name)
+                .join(Product, Product.categoryId == Category.id)
+                .filter(Product.name.ilike(f"%{product_name}%"))
+                .first()
+            )
+            if matched:
+                category = matched.name
+                logger.info(f"Auto-detected category '{category}' for product '{product_name}'")
+        except Exception as e:
+            logger.warning(f"Category auto-detect failed: {e}")
 
     # Step a: Gather database context
     try:

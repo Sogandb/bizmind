@@ -420,14 +420,82 @@ def _to_persian_digits(text: str) -> str:
 
 
 def _clean_response(text: str) -> str:
-    """Post-process LLM response: fix digits, remove stray English."""
+    """Post-process LLM response: remove non-Persian chars, fix digits, clean stray English.
+
+    Keeps: Persian/Arabic script, common Latin (a-z A-Z) for product names,
+    digits (later converted to Persian), standard punctuation, Markdown syntax,
+    and whitespace.  Strips CJK, Devanagari, Cyrillic and other exotic scripts.
+    """
     if not text:
         return text
-    text = _to_persian_digits(text)
+
+    import unicodedata
+
     # Remove common stray English phrases that LLMs sometimes emit
-    for phrase in ["Here's", "Here is", "I'll", "I will", "Let me", "Sure,", "Of course,"]:
+    for phrase in [
+        "Here's", "Here is", "I'll", "I will", "Let me",
+        "Sure,", "Of course,", "Certainly,", "Absolutely,",
+        "Based on", "According to", "In conclusion",
+    ]:
         if phrase in text:
             text = text.replace(phrase, "")
+
+    # Build a cleaned string char by char
+    cleaned_chars = []
+    for ch in text:
+        cp = ord(ch)
+
+        # Always keep: newlines, tabs, regular whitespace
+        if ch in ('\n', '\r', '\t'):
+            cleaned_chars.append(ch)
+            continue
+
+        # Persian / Arabic Unicode blocks (covers Farsi, Arabic, Urdu)
+        if (0x0600 <= cp <= 0x06FF
+                or 0xFB50 <= cp <= 0xFDFF
+                or 0xFE70 <= cp <= 0xFEFF
+                or 0x0750 <= cp <= 0x077F):  # Arabic Supplement
+            cleaned_chars.append(ch)
+            continue
+
+        # Common Latin letters (needed for product names like "GPS", "NPK")
+        if ('a' <= ch <= 'z') or ('A' <= ch <= 'Z'):
+            cleaned_chars.append(ch)
+            continue
+
+        # Digits — kept, will be converted to Persian later
+        if '0' <= ch <= '9':
+            cleaned_chars.append(ch)
+            continue
+
+        # Common punctuation + Markdown syntax characters
+        if ch in '.,;:!?؟،؛«»""\'`()[]{}#*-+=>/\\@~_|%^& ۰۱۲۳۴۵۶۷۸۹':
+            cleaned_chars.append(ch)
+            continue
+
+        # ZWNJ / ZWJ (zero-width joiner used in Persian)
+        if ch in ('\u200c', '\u200d'):
+            cleaned_chars.append(ch)
+            continue
+
+        # LRM / RLM marks
+        if cp in (0x200E, 0x200F, 0x202A, 0x202B, 0x202C):
+            cleaned_chars.append(ch)
+            continue
+
+        # Skip everything else: CJK, Devanagari, Cyrillic, emojis, etc.
+        # (Chinese: 0x4E00-0x9FFF, Japanese Hiragana/Katakana, Korean, etc.)
+
+    text = ''.join(cleaned_chars)
+
+    # Convert digits to Persian
+    text = _to_persian_digits(text)
+
+    # Collapse multiple spaces/newlines
+    import re
+    text = re.sub(r' {3,}', '  ', text)
+    text = re.sub(r'\n{3,}', '\n\n', text)
+
     return text.strip()
 
 

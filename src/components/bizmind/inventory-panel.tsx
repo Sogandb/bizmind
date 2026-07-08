@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -25,7 +26,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Search, Package, CheckCircle2, AlertTriangle, XCircle, Lightbulb } from 'lucide-react';
+import { Search, Package, CheckCircle2, AlertTriangle, XCircle, Lightbulb, ShoppingCart } from 'lucide-react';
+import { QuickOrderDialog } from './quick-order-dialog';
 
 interface InventoryItem {
   name: string;
@@ -185,6 +187,7 @@ export function InventoryPanel() {
                     <TableHead className="text-xs text-center">حداقل</TableHead>
                     <TableHead className="text-xs text-center">وضعیت</TableHead>
                     <TableHead className="text-xs text-center">تقاضا</TableHead>
+                    <TableHead className="text-xs text-center">عملیات</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -205,11 +208,32 @@ export function InventoryPanel() {
                         <TableCell className="text-center">
                           <SeasonalBadge demand={item.seasonalDemand} />
                         </TableCell>
+                        <TableCell className="text-center">
+                          {item.stock <= item.minStock ? (
+                            <QuickOrderDialog
+                              productName={item.name}
+                              category={item.category}
+                              unitPrice={item.unitPrice}
+                              unit={item.unit}
+                            >
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="w-7 h-7 text-warning hover:text-warning/80"
+                                title="سفارش سریع"
+                              >
+                                <ShoppingCart className="w-3.5 h-3.5" />
+                              </Button>
+                            </QuickOrderDialog>
+                          ) : (
+                            <span className="text-muted-foreground/30">—</span>
+                          )}
+                        </TableCell>
                       </TableRow>
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-8 text-muted-foreground text-sm">
+                      <TableCell colSpan={7} className="text-center py-8 text-muted-foreground text-sm">
                         محصولی یافت نشد
                       </TableCell>
                     </TableRow>

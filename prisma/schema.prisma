@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ═══════════════════════════════════════════════
+// BizMind — دستیار هوشمند فروشگاه کشاورزی
+// ═══════════════════════════════════════════════
+
+model Category {
+  id          Int       @id @default(autoincrement())
+  name        String
+  description String?
+  products    Product[]
+}
+
+model Product {
+  id          Int        @id @default(autoincrement())
+  name        String
+  categoryId  Int
+  category    Category   @relation(fields: [categoryId], references: [id])
+  description String     @default("")  // توضیح فارسی برای RAG — تمایز محصولات مشابه
+  keywords    String     @default("")  // کلمات کلیدی فارسی با کاما — جستجوی معنایی
+  price       Float
+  unit        String
+  season      String     // بهار, تابستان, پاییز, زمستان, همه‌فصل
+  isActive    Boolean    @default(true)
+  inventory   Inventory?
+  sales       Sale[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Inventory {
+  id           Int      @id @default(autoincrement())
+  productId    Int      @unique
+  product      Product  @relation(fields: [productId], references: [id])
+  quantity     Float
+  minThreshold Float
+  lastUpdated  DateTime @default(now())
+}
+
+model Sale {
+  id        Int      @id @default(autoincrement())
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Float
+  revenue   Float
+  saleDate  DateTime
+  season    String
+}
+
+model Decision {
+  id           Int      @id @default(autoincrement())
+  decisionType String   // add_product, remove_product, focus_product, order_product
+  productName  String
+  reasoning    String
+  confidence   Float
+  decisionDate DateTime @default(now())
+  outcome      String?
+}
+
+model Order {
+  id            Int       @id @default(autoincrement())
+  productName   String
+  category      String?
+  quantity      Float
+  unit          String?
+  unitPrice     Float     @default(0)
+  totalPrice    Float     @default(0)
+  source        String    @default("manual")  // manual, ai_suggested
+  status        String    @default("pending")  // pending, approved, ordered, delivered, cancelled
+  note          String?
+  supplierName  String?
+  analysisResult String?  // JSON — نتیجه تحلیل AI
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+// ═══ تحلیل AI محصولات ═══
+
+model ProductAnalysis {
+  id                Int      @id @default(autoincrement())
+  productName       String
+  category          String?
+  quantity          Float
+  unitPrice         Float?
+  riskScore         Float    @default(0)
+  trendScore        Float    @default(0)
+  profitabilityScore Float   @default(0)
+  demandScore       Float    @default(0)
+  seasonalFitScore  Float    @default(0)
+  overallScore      Float    @default(0)
+  recommendation    String   @default("review") // approve, reject, review
+  reasoning         String
+  marketData        String?  // JSON
+  financialData     String?  // JSON
+  competitorData    String?  // JSON
+  createdAt         DateTime @default(now())
+}

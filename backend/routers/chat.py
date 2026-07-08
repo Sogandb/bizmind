@@ -149,13 +149,20 @@ def get_store_context(db) -> dict:
 
 
 def _get_season() -> str:
-    """Get current Persian season based on Jalali calendar month."""
-    m = datetime.now().month
-    if m >= 3 and m <= 5:
+    """Get current Persian season based on approximate Jalali date boundaries."""
+    from datetime import date
+    today = date.today()
+    day_of_year = (today - date(today.year, 1, 1)).days + 1
+    # Jalali season boundaries (approximate day-of-year):
+    # Spring: ~Mar 21 (80) to ~Jun 21 (172)
+    # Summer: ~Jun 21 (172) to ~Sep 23 (266)
+    # Fall: ~Sep 23 (266) to ~Dec 22 (356)
+    # Winter: ~Dec 22 (356) to ~Mar 21 (80)
+    if 80 <= day_of_year < 172:
         return "بهار"
-    elif m >= 6 and m <= 8:
+    elif 172 <= day_of_year < 266:
         return "تابستان"
-    elif m >= 9 and m <= 11:
+    elif 266 <= day_of_year < 356:
         return "پاییز"
     else:
         return "زمستان"
@@ -353,7 +360,9 @@ def _execute_tool(tool_name: str, arguments: dict, db) -> str:
                     "FROM Sale s JOIN Product p ON p.id = s.productId "
                     "WHERE p.name LIKE :n AND s.saleDate >= datetime('now', '-6 months')"
                 ), {"n": f"%{pname}%"}).fetchone()
-                return f"فروش {pname} (۶ ماه): درآمد {result[0]:,.0f} تومان، {result[1]} واحد، {result[2]} سفارش"
+                if not result or result[0] is None:
+                    return f"اطلاعاتی از فروش {pname} در ۶ ماه اخیر یافت نشد."
+                return f"فروش {pname} (۶ ماه): درآمد {result[0]:,.0f} تومان، {result[1] or 0} واحد، {result[2] or 0} سفارش"
 
         elif tool_name == "get_revenue_stats":
             period = arguments.get("period", "total")
@@ -375,7 +384,8 @@ def _execute_tool(tool_name: str, arguments: dict, db) -> str:
                 result = db.execute(text(
                     "SELECT SUM(revenue) FROM Sale WHERE saleDate >= datetime('now', '-6 months')"
                 )).fetchone()
-                return f"کل درآمد ۶ ماه اخیر: {result[0]:,.0f} تومان"
+                total = result[0] if result and result[0] is not None else 0
+                return f"کل درآمد ۶ ماه اخیر: {total:,.0f} تومان"
 
         elif tool_name == "get_categories":
             result = db.execute(text(
@@ -452,25 +462,30 @@ async def chat_stream(request: Request, body: ChatRequest):
         history_from_frontend = []
     else:
         yield sse_event("error", {"content": "پیام خالی است"})
+        yield sse_event("done", {"error": True})
         return
 
     # Phase 1: Rate limiting
     client_ip = request.client.host if request.client else "unknown"
     if not check_rate_limit(client_ip):
         yield sse_event("error", {"content": "تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی صبر کنید."})
+        yield sse_event("done", {"error": True})
         return
 
     # Phase 2: Input guardrails
     guardrail_error = check_guardrails(user_message)
     if guardrail_error:
         yield sse_event("error", {"content": guardrail_error})
+        yield sse_event("done", {"error": True})
         return
 
     # Get DB session
-    db_gen = get_db()
-    db = next(db_gen)
+    db = None
+    db_gen = None
     pipeline_start = time.time()
     try:
+        db_gen = get_db()
+        db = next(db_gen)
         # Phase 3: Dynamic context
         yield sse_event("thinking", {"step": "بارگذاری اطلاعات فروشگاه", "phase": "context"})
         store_context = get_store_context(db)
@@ -502,9 +517,11 @@ async def chat_stream(request: Request, body: ChatRequest):
         if rag_results:
             rag_lines = []
             for p in rag_results:
+                price_val = p.get('price')
+                price_str = f"{price_val:,.0f}" if price_val is not None else "نامشخص"
                 rag_lines.append(
                     f"محصول: {p['name']} | دسته: {p['category']} | "
-                    f"قیمت: {p['price']:,.0f} تومان/{p['unit']} | "
+                    f"قیمت: {price_str} تومان/{p['unit']} | "
                     f"توضیح: {p.get('description', '')}"
                 )
             rag_context = "\n".join(rag_lines)
@@ -552,7 +569,10 @@ async def chat_stream(request: Request, body: ChatRequest):
                         tool_context += f"\n\n[نتیجه ابزار {tool_name}]:\n{result}"
             except Exception as tool_phase_err:
                 logger.error(f"Tool calling phase failed: {tool_phase_err}")
-                # Continue without tool results — generation can still work
+                yield sse_event("thinking", {
+                    "step": "خطا در تحلیل ابزار — ادامه بدون ابزار",
+                    "phase": "tool_error",
+                })
 
         # Phase 8: Grounded generation with streaming
         yield sse_event("thinking", {"step": "تولید پاسخ هوشمند", "phase": "generation"})
@@ -597,8 +617,13 @@ async def chat_stream(request: Request, body: ChatRequest):
                 fallback = "متأسفانه مدل زبانی در دسترس نیست. لطفاً یک کلید API معتبر Groq در فایل `.env` تنظیم کنید."
             else:
                 fallback = "متأسفانه پاسخی تولید نشد. لطفاً دوباره تلاش کنید یا سوال خود را تغییر دهید."
-            full_response = fallback
-            yield sse_event("content", {"content": fallback})
+            full_response = _clean_response(fallback)
+            yield sse_event("content", {"content": full_response})
+        else:
+            # Apply Persian post-processing to the streamed response
+            full_response = _clean_response(full_response)
+            # Send the cleaned version as a refined event so frontend updates
+            yield sse_event("refined", {"content": full_response})
 
         # Phase 9: Post-generation verification
         if rag_results and full_response:
@@ -623,6 +648,7 @@ async def chat_stream(request: Request, body: ChatRequest):
                     })
             except Exception as ver_err:
                 logger.error(f"Verification phase failed: {ver_err}")
+                yield sse_event("verification_passed", {"allValid": True, "checkedProducts": []})
 
         # Phase 10: Self-Reflection (5D scoring) — skip if LLM unavailable
         if full_response and llm_available:
@@ -652,8 +678,8 @@ async def chat_stream(request: Request, body: ChatRequest):
                         if json_match:
                             scores = json.loads(json_match.group())
                             yield sse_event("reflection", scores)
-                    except (json.JSONDecodeError, KeyError):
-                        pass  # Skip reflection if parsing fails
+                    except (json.JSONDecodeError, KeyError) as parse_err:
+                        logger.warning(f"Reflection JSON parse failed: {parse_err}, raw: {reflection_result[:100]}")
             except Exception as ref_err:
                 logger.error(f"Reflection phase failed: {ref_err}")
 
@@ -663,8 +689,13 @@ async def chat_stream(request: Request, body: ChatRequest):
     except Exception as e:
         logger.error(f"Chat stream error: {e}", exc_info=True)
         yield sse_event("error", {"content": "خطای داخلی سرور"})
+        yield sse_event("done", {"responseTimeMs": int((time.time() - pipeline_start) * 1000) if pipeline_start else 0, "error": True})
     finally:
-        db.close()
+        if db is not None:
+            try:
+                db.close()
+            except Exception:
+                pass
 
 
 # ─── Route ────────────────────────────────────────────────

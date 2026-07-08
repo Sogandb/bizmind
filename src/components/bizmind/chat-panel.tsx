@@ -357,9 +357,9 @@ function StreamingBubble({
   content: string;
   steps: ThinkingStep[];
   toolCalls: ToolCall[];
-  reflection: Reflection | null;
+  reflection: Reflection | undefined;
   retrievedProducts: RetrievedProduct[];
-  verification: VerificationResult | null;
+  verification: VerificationResult | undefined;
   elapsedSec?: number;
 }) {
   return (
@@ -418,13 +418,6 @@ export function ChatPanel() {
   const abortRef = useRef<AbortController | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
 
-  // Elapsed timer
-  useEffect(() => {
-    if (!isProcessing) { setElapsedSec(0); return; }
-    const timer = setInterval(() => setElapsedSec(s => s + 1), 1000);
-    return () => clearInterval(timer);
-  }, [isProcessing]);
-
   const {
     messages,
     isProcessing,
@@ -446,6 +439,13 @@ export function ChatPanel() {
     replaceStreamContent,
     clearMessages,
   } = useChatStore();
+
+  // Elapsed timer
+  useEffect(() => {
+    if (!isProcessing) { setElapsedSec(0); return; }
+    const timer = setInterval(() => setElapsedSec(s => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [isProcessing]);
 
   // Auto-scroll
   useEffect(() => {
@@ -469,6 +469,8 @@ export function ChatPanel() {
       setProcessing(true);
       clearStreamState();
       const startTime = Date.now();
+      let finalized = false;
+      let verification: VerificationResult | undefined;
 
       try {
         const allMessages = [...useChatStore.getState().messages, userMsg]
@@ -501,9 +503,7 @@ export function ChatPanel() {
         let buffer = '';
         let currentEvent = '';
         let finalContent = '';
-        let finalized = false;
         let retrievedProducts: RetrievedProduct[] = [];
-        let verification: VerificationResult | null = null;
         let hasReceivedAnyEvent = false;
 
         // Timeout: if no response within 30s, abort and show error
@@ -549,6 +549,8 @@ export function ChatPanel() {
                     });
                     finalContent = '';
                     finalized = true;
+                    setProcessing(false);
+                    clearStreamState();
                     break;
                   }
 
@@ -598,6 +600,12 @@ export function ChatPanel() {
                     break;
 
                   case 'done': {
+                    if (finalized) {
+                      // Already finalized by error handler — just stop processing
+                      setProcessing(false);
+                      clearStreamState();
+                      break;
+                    }
                     const responseTimeMs = (data as { responseTimeMs?: number }).responseTimeMs || (Date.now() - startTime);
                     if (finalContent) {
                       addMessage({

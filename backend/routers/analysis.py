@@ -485,6 +485,22 @@ def _parse_llm_response(response_text: str, fallback: dict) -> dict:
     if parsed["recommendation"] not in ("approve", "reject", "review"):
         parsed["recommendation"] = "review"
 
+    # Recompute overallScore from dimension scores so it reflects the
+    # actual individual scores instead of a potentially stale/constant
+    # LLM-generated overall (e.g. always 65).
+    try:
+        parsed["overallScore"] = round(
+            float(parsed["trendScore"]) * 0.25
+            + float(parsed["demandScore"]) * 0.25
+            + float(parsed["seasonalFitScore"]) * 0.2
+            + float(parsed["profitabilityScore"]) * 0.2
+            + (100 - float(parsed["riskScore"])) * 0.1,
+            1,
+        )
+        parsed["overallScore"] = max(10.0, min(95.0, parsed["overallScore"]))
+    except (TypeError, ValueError):
+        pass  # keep LLM value if dimension scores aren't numeric
+
     return parsed
 
 

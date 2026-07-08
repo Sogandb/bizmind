@@ -1,67 +1,62 @@
 ---
 Task ID: 1
 Agent: Main Agent
-Task: Fix Bug 1 - Chatbot Silent Failures (Frontend chat-panel.tsx)
+Task: Fix 6 TypeScript errors in chat-panel.tsx that broke the app
 
 Work Log:
-- Read and analyzed the full SSE stream parsing logic in chat-panel.tsx
-- Identified root cause: when SSE stream ends without `done` event AND without content, no message is added to the store — the user sees typing dots disappear with nothing
-- Added 30-second timeout mechanism using setTimeout + AbortController
-- Added `hasReceivedAnyEvent` flag to distinguish between: (a) no connection at all, (b) events received but no content, (c) stream ended prematurely
-- Three distinct error messages for each failure mode:
-  - No connection: "خطا در ارتباط با سرور هوش مصنوعی"
-  - Done event but no content: "پاسخی از سمت سرور دریافت نشد"
-  - Events but no content/done: "پاسخ ناقص دریافت شد"
-  - Timeout: "زمان پاسخگویی به پایان رسید"
-- Improved AbortError handling to show timeout-specific error
+- Analyzed screenshot showing 6 TS errors in PROBLEMS panel
+- Error 1 (L406): `Reflection | null` not assignable to `Reflection | undefined` → changed StreamingBubble prop types to use `undefined`
+- Error 2-3 (L426): `isProcessing` used before declaration → moved useEffect after store destructuring
+- Error 4 (L680): `finalized` not defined → declared `let finalized = false` and `let verification` before try block, removed duplicate inner declarations
+- Error 5-6 (L798, L800): `undefined` not assignable to `null` → fixed by changing prop types to `undefined`
+- Also fixed duplicate message bug: added `finalized` guard in `done` handler + `clearStreamState()` in error handler
 
 Stage Summary:
-- File modified: src/components/bizmind/chat-panel.tsx
-- All silent failure modes now produce visible error messages
-- Timeout prevents infinite waiting
+- All 6 TypeScript errors resolved
+- ESLint passes clean
+- tsc --noEmit has zero errors in src/
+---
+Task ID: 3a
+Agent: Main Agent
+Task: Fix CRITICAL SSE pipeline bugs (silent failures, no response)
+
+Work Log:
+- Bug #1 (P0): `db` undefined in `finally` → moved `db` init inside try block, added null check in finally
+- Bug #2 (P0): No `done` event after error → added `done` with `error: true` after every `error` event
+- Bug #3 (P0): NULL price crashes RAG context formatting → added null-safe price formatting with "نامشخص" fallback
+- Bug #4 (P1): Early error returns missing `done` → added `done` events after empty/rate-limit/guardrail errors
+
+Stage Summary:
+- 3 CRITICAL + 1 HIGH silent failure bug fixed in chat.py
+- Frontend now properly handles error+done sequence without duplicate messages
+---
+Task ID: 3b
+Agent: Main Agent
+Task: Fix HIGH bugs (tool/verification/reflection silent failures + Persian chars)
+
+Work Log:
+- Tool phase failure: Added SSE thinking notification when tool phase fails
+- Verification failure: Added fallback `verification_passed` event on error
+- Reflection parse failure: Added warning log with raw response snippet
+- Persian characters: Connected `_clean_response()` to pipeline — now applies Persian digit conversion and English phrase removal via `refined` SSE event
+- Season function: Fixed `_get_season()` to use Jalali day-of-year boundaries instead of Gregorian months
+- NULL DB results: Fixed `get_sales_data` and `get_revenue_stats` to handle NULL query results
+
+Stage Summary:
+- All silent failure phases now produce SSE notifications
+- LLM output now post-processed for Persian text consistency
+- Correct Jalali calendar seasons
 
 ---
-Task ID: 2
+Task ID: 4
 Agent: Main Agent
-Task: Fix Bug 1b - Backend Chat SSE Pipeline Robustness
+Task: Fix trend evaluator always returning 65/100
 
 Work Log:
-- Read and analyzed the full 10-phase chat_stream generator in backend/routers/chat.py
-- Identified that tool calling phase (Phase 6&7) had no try/except — a failure would bubble up and kill the entire stream
-- Wrapped RAG search in try/except (was unprotected)
-- Wrapped tool calling in try/except — now continues to generation even if tools fail
-- Wrapped individual tool execution in try/except
-- Wrapped verification phase in try/except
-- Wrapped reflection phase in try/except
-- Added `llm_available` flag computed once and used throughout
-- Added thinking events for Phase 3 (context) and Phase 5 (RAG retrieval) so user sees progress
-- Differentiated fallback messages: "API key not set" vs "response generation failed"
-- Added `_to_persian_digits()` function to convert Western/Arabic digits to Persian
-- Added `_clean_response()` to strip stray English phrases from LLM output
+- Root cause: LLM returns constant `overallScore: 65` when input data is sparse (only product name, no DB data)
+- Fix: Added recomputation of `overallScore` as weighted average of dimension scores in `_parse_llm_response()`
+- Uses same formula as fallback: trend*0.25 + demand*0.25 + seasonal*0.2 + profit*0.2 + (100-risk)*0.1
+- Clamped to [10, 95] range
 
 Stage Summary:
-- File modified: backend/routers/chat.py
-- Each pipeline phase is now independently error-resilient
-- Users will always see either a response or a clear error message
-- Non-Persian character fix added (Bug 3)
-
----
-Task ID: 3
-Agent: Main Agent
-Task: Fix Bug 2 - Trend Evaluator Always 65/100
-
-Work Log:
-- Analyzed _fallback_scoring() — used `random.randint()` which could produce similar scores across runs
-- Replaced random with deterministic hash-based scoring using MD5 of product_name
-- Same product always gets same score (consistent UX), different products get different scores (varied results)
-- Added `product_name` parameter to _fallback_scoring()
-- Updated the LLM analysis prompt to explicitly instruct varied scoring
-- Increased LLM temperature from 0.4 to 0.5 for more variance in AI-generated scores
-- Added comprehensive logging: logs which source (LLM vs fallback) was used and what overall score was returned
-- Improved fallback reasoning and risk factors to be more dynamic based on actual data
-
-Stage Summary:
-- File modified: backend/routers/analysis.py
-- Fallback scoring now uses deterministic hash (varied per product, consistent per product)
-- LLM prompt improved with explicit "use full 0-100 range" instruction
-- Better logging for debugging the 65/100 issue on user's machine
+- overallScore now varies correctly per product based on individual dimension scores

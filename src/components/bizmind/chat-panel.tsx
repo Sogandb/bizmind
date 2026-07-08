@@ -504,131 +504,192 @@ export function ChatPanel() {
         let finalized = false;
         let retrievedProducts: RetrievedProduct[] = [];
         let verification: VerificationResult | null = null;
+        let hasReceivedAnyEvent = false;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+        // Timeout: if no response within 30s, abort and show error
+        const timeoutId = setTimeout(() => {
+          if (!finalized) {
+            abortRef.current?.abort();
+          }
+        }, 30000);
 
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            hasReceivedAnyEvent = true;
 
-          for (const line of lines) {
-            if (line.startsWith('event: ')) {
-              currentEvent = line.slice(7).trim();
-            } else if (line.startsWith('data: ') && currentEvent) {
-              const dataStr = line.slice(6);
-              let data: unknown;
-              try {
-                data = JSON.parse(dataStr);
-              } catch {
-                continue;
-              }
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
 
-              switch (currentEvent) {
-                case 'error': {
-                  const errMsg = typeof data === 'string' ? data : (data as { content?: string }).content || (data as { message?: string }).message || 'خطای ناشناخته';
-                  addMessage({
-                    id: crypto.randomUUID(),
-                    role: 'assistant',
-                    content: `⚠️ ${errMsg}`,
-                    timestamp: Date.now(),
-                    thinkingSteps: [...useChatStore.getState().streamingSteps],
-                    isError: true,
-                    responseTimeMs: Date.now() - startTime,
-                  });
-                  finalContent = '';
-                  finalized = true;
-                  break;
+            for (const line of lines) {
+              if (line.startsWith('event: ')) {
+                currentEvent = line.slice(7).trim();
+              } else if (line.startsWith('data: ') && currentEvent) {
+                const dataStr = line.slice(6);
+                let data: unknown;
+                try {
+                  data = JSON.parse(dataStr);
+                } catch {
+                  continue;
                 }
 
-                case 'thinking':
-                  addStreamStep(data as ThinkingStep);
-                  break;
-
-                case 'retrieval':
-                  retrievedProducts = (data as { products: RetrievedProduct[] }).products;
-                  setStreamRetrievedProducts(retrievedProducts);
-                  break;
-
-                case 'tool_call':
-                  addStreamToolCall(data as ToolCall);
-                  break;
-
-                case 'content': {
-                  const text = typeof data === 'string' ? data : (data as { content?: string }).content || '';
-                  appendStreamContent(text);
-                  finalContent += text;
-                  break;
-                }
-
-                case 'grounded':
-                  // Grounding fix applied
-                  replaceStreamContent((data as { content: string }).content);
-                  finalContent = (data as { content: string }).content;
-                  verification = {
-                    passed: false,
-                    hallucinatedProducts: (data as { hallucinatedProducts: string[] }).hallucinatedProducts,
-                    wasGrounded: true,
-                  };
-                  setStreamVerification(verification);
-                  break;
-
-                case 'verification_passed':
-                  verification = { passed: true };
-                  setStreamVerification(verification);
-                  break;
-
-                case 'refined':
-                  replaceStreamContent((data as { content: string }).content);
-                  finalContent = (data as { content: string }).content;
-                  break;
-
-                case 'reflection':
-                  setStreamReflection(data as Reflection);
-                  break;
-
-                case 'done': {
-                  const responseTimeMs = (data as { responseTimeMs?: number }).responseTimeMs || (Date.now() - startTime);
-                  if (finalContent) {
+                switch (currentEvent) {
+                  case 'error': {
+                    const errMsg = typeof data === 'string' ? data : (data as { content?: string }).content || (data as { message?: string }).message || 'خطای ناشناخته';
                     addMessage({
                       id: crypto.randomUUID(),
                       role: 'assistant',
-                      content: finalContent,
+                      content: `⚠️ ${errMsg}`,
                       timestamp: Date.now(),
-                      responseTimeMs,
-                      toolCalls: [...useChatStore.getState().streamingToolCalls],
                       thinkingSteps: [...useChatStore.getState().streamingSteps],
-                      reflection: useChatStore.getState().streamingReflection,
-                      retrievedProducts: retrievedProducts.length > 0 ? retrievedProducts : undefined,
-                      verification: verification || undefined,
+                      isError: true,
+                      responseTimeMs: Date.now() - startTime,
                     });
+                    finalContent = '';
+                    finalized = true;
+                    break;
                   }
-                  setProcessing(false);
-                  finalized = true;
-                  break;
+
+                  case 'thinking':
+                    addStreamStep(data as ThinkingStep);
+                    break;
+
+                  case 'retrieval':
+                    retrievedProducts = (data as { products: RetrievedProduct[] }).products;
+                    setStreamRetrievedProducts(retrievedProducts);
+                    break;
+
+                  case 'tool_call':
+                    addStreamToolCall(data as ToolCall);
+                    break;
+
+                  case 'content': {
+                    const text = typeof data === 'string' ? data : (data as { content?: string }).content || '';
+                    appendStreamContent(text);
+                    finalContent += text;
+                    break;
+                  }
+
+                  case 'grounded':
+                    replaceStreamContent((data as { content: string }).content);
+                    finalContent = (data as { content: string }).content;
+                    verification = {
+                      passed: false,
+                      hallucinatedProducts: (data as { hallucinatedProducts: string[] }).hallucinatedProducts,
+                      wasGrounded: true,
+                    };
+                    setStreamVerification(verification);
+                    break;
+
+                  case 'verification_passed':
+                    verification = { passed: true };
+                    setStreamVerification(verification);
+                    break;
+
+                  case 'refined':
+                    replaceStreamContent((data as { content: string }).content);
+                    finalContent = (data as { content: string }).content;
+                    break;
+
+                  case 'reflection':
+                    setStreamReflection(data as Reflection);
+                    break;
+
+                  case 'done': {
+                    const responseTimeMs = (data as { responseTimeMs?: number }).responseTimeMs || (Date.now() - startTime);
+                    if (finalContent) {
+                      addMessage({
+                        id: crypto.randomUUID(),
+                        role: 'assistant',
+                        content: finalContent,
+                        timestamp: Date.now(),
+                        responseTimeMs,
+                        toolCalls: [...useChatStore.getState().streamingToolCalls],
+                        thinkingSteps: [...useChatStore.getState().streamingSteps],
+                        reflection: useChatStore.getState().streamingReflection,
+                        retrievedProducts: retrievedProducts.length > 0 ? retrievedProducts : undefined,
+                        verification: verification || undefined,
+                      });
+                    } else {
+                      // Stream finished with 'done' but no content — report error
+                      addMessage({
+                        id: crypto.randomUUID(),
+                        role: 'assistant',
+                        content: '⚠️ پاسخی از سمت سرور دریافت نشد. لطفاً دوباره تلاش کنید.',
+                        timestamp: Date.now(),
+                        isError: true,
+                        responseTimeMs,
+                        thinkingSteps: [...useChatStore.getState().streamingSteps],
+                      });
+                    }
+                    setProcessing(false);
+                    finalized = true;
+                    break;
+                  }
                 }
               }
             }
           }
-        }
 
-        // If not finalized via 'done' event
-        if (!finalized && finalContent) {
-          addMessage({
-            id: crypto.randomUUID(),
-            role: 'assistant',
-            content: finalContent,
-            timestamp: Date.now(),
-            toolCalls: [...useChatStore.getState().streamingToolCalls],
-            thinkingSteps: [...useChatStore.getState().streamingSteps],
-            reflection: useChatStore.getState().streamingReflection,
-            retrievedProducts: retrievedProducts.length > 0 ? retrievedProducts : undefined,
-            verification: verification || undefined,
-          });
+          // If not finalized via 'done' event
+          if (!finalized) {
+            if (finalContent) {
+              addMessage({
+                id: crypto.randomUUID(),
+                role: 'assistant',
+                content: finalContent,
+                timestamp: Date.now(),
+                responseTimeMs: Date.now() - startTime,
+                toolCalls: [...useChatStore.getState().streamingToolCalls],
+                thinkingSteps: [...useChatStore.getState().streamingSteps],
+                reflection: useChatStore.getState().streamingReflection,
+                retrievedProducts: retrievedProducts.length > 0 ? retrievedProducts : undefined,
+                verification: verification || undefined,
+              });
+            } else if (!hasReceivedAnyEvent) {
+              // No events at all — connection or backend issue
+              addMessage({
+                id: crypto.randomUUID(),
+                role: 'assistant',
+                content: '⚠️ خطا در ارتباط با سرور هوش مصنوعی. مطمئن شوید سرور بک‌اند در حال اجراست.',
+                timestamp: Date.now(),
+                isError: true,
+                responseTimeMs: Date.now() - startTime,
+              });
+            } else {
+              // Events received but no content and no done
+              addMessage({
+                id: crypto.randomUUID(),
+                role: 'assistant',
+                content: '⚠️ پاسخ ناقص دریافت شد. لطفاً دوباره تلاش کنید.',
+                timestamp: Date.now(),
+                isError: true,
+                responseTimeMs: Date.now() - startTime,
+                thinkingSteps: [...useChatStore.getState().streamingSteps],
+              });
+            }
+          }
+        } finally {
+          clearTimeout(timeoutId);
         }
       } catch (error: unknown) {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          // Check if it was our timeout abort
+          if (!finalized) {
+            addMessage({
+              id: crypto.randomUUID(),
+              role: 'assistant',
+              content: '⚠️ زمان پاسخگویی به پایان رسید. سرور پاسخی ارسال نکرد. لطفاً دوباره تلاش کنید.',
+              timestamp: Date.now(),
+              isError: true,
+              responseTimeMs: Date.now() - startTime,
+              thinkingSteps: [...useChatStore.getState().streamingSteps],
+            });
+          }
+          return;
+        }
         const errMsg = error instanceof Error ? error.message : 'Unknown error';
 
         addMessage({
@@ -637,6 +698,7 @@ export function ChatPanel() {
           content: `⚠️ خطا در ارتباط با سرور: ${errMsg}`,
           timestamp: Date.now(),
           isError: true,
+          responseTimeMs: Date.now() - startTime,
         });
       } finally {
         setProcessing(false);

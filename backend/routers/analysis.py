@@ -262,7 +262,9 @@ def _build_analysis_prompt(
             "role": "system",
             "content": (
                 "تو یک تحلیلگر حرفه‌ای محصولات هستی. بر اساس اطلاعات ارائه شده، "
-                "تحلیل جامعی به زبان فارسی ارائه بده. پاسخ خود را حتماً به صورت JSON معتبر برگردان."
+                "تحلیل جامعی به زبان فارسی ارائه بده. پاسخ خود را حتماً به صورت JSON معتبر برگردان.\n\n"
+                "مهم: امتیازها باید واقع‌گرایانه و متنوع باشند. از کل محدوده ۰ تا ۱۰۰ استفاده کن. "
+                "هر محصول نباید همیشه امتیاز مشابه بگیرد — بر اساس داده‌های واقعی و منطق اقتصادی امتیاز بده."
             ),
         },
         {
@@ -296,15 +298,25 @@ def _build_analysis_prompt(
     ]
 
 
-def _fallback_scoring(quantity: int, unit_price: float, db_context: dict | None = None) -> dict:
+def _fallback_scoring(quantity: int, unit_price: float, db_context: dict | None = None, product_name: str = "") -> dict:
     """Generate dynamic fallback analysis scores when LLM is not available.
 
     Uses actual database context (category performance, season, inventory)
     to produce meaningful scores instead of fixed numbers.
+    Uses hash of product_name for deterministic-but-varied results per product.
     """
-    import random
+    import hashlib
 
     ctx = db_context or {}
+
+    # Deterministic seed from product name so same product gets same score,
+    # but different products get different scores.
+    seed_val = int(hashlib.md5(product_name.encode("utf-8")).hexdigest()[:8], 16) % 1000
+
+    # Helper for deterministic pseudo-random in a range
+    def _dr(base: int, spread: int, offset: int = 0) -> int:
+        idx = (seed_val + offset) % (spread * 2 + 1)
+        return max(5, min(98, base - spread + idx))
 
     # Base scores from real data
     category_revenue = ctx.get("categoryRevenue", 0)
@@ -315,51 +327,52 @@ def _fallback_scoring(quantity: int, unit_price: float, db_context: dict | None 
 
     # ── Trend Score: based on category sales velocity ──
     if category_quantity > 500:
-        trend_score = min(90, 70 + random.randint(0, 15))
+        trend_score = _dr(78, 12, 0)
     elif category_quantity > 100:
-        trend_score = min(80, 55 + random.randint(0, 20))
+        trend_score = _dr(65, 15, 1)
     elif category_quantity > 0:
-        trend_score = min(65, 40 + random.randint(0, 20))
+        trend_score = _dr(50, 15, 2)
     else:
-        trend_score = random.randint(35, 55)
+        # No category data — use product name hash for variety
+        trend_score = _dr(45, 25, 3)
 
     # ── Demand Score: based on order count ──
     order_count = ctx.get("categoryOrderCount", 0)
     if order_count > 50:
-        demand_score = min(90, 70 + random.randint(0, 15))
+        demand_score = _dr(78, 12, 4)
     elif order_count > 10:
-        demand_score = min(75, 50 + random.randint(0, 20))
+        demand_score = _dr(60, 15, 5)
     else:
-        demand_score = random.randint(30, 55)
+        demand_score = _dr(42, 22, 6)
 
     # ── Seasonal Fit: based on current season ──
     from datetime import datetime
     m = datetime.now().month
     # High season for ag: spring (3-5) and early summer (6)
     if m >= 3 and m <= 6:
-        seasonal_score = min(95, 75 + random.randint(0, 15))
+        seasonal_score = _dr(82, 12, 7)
     elif m >= 9 and m <= 11:
-        seasonal_score = min(70, 50 + random.randint(0, 15))
+        seasonal_score = _dr(55, 15, 8)
     else:
-        seasonal_score = random.randint(35, 55)
+        seasonal_score = _dr(42, 20, 9)
 
     # ── Profitability: based on price point ──
     if unit_price > 500000:
-        profit_score = min(85, 60 + random.randint(0, 20))
+        profit_score = _dr(70, 15, 10)
     elif unit_price > 100000:
-        profit_score = min(80, 55 + random.randint(0, 20))
+        profit_score = _dr(62, 18, 11)
     elif unit_price > 0:
-        profit_score = random.randint(45, 70)
+        profit_score = _dr(52, 18, 12)
     else:
-        profit_score = random.randint(30, 50)
+        profit_score = _dr(42, 20, 13)
 
     # ── Risk Score: lower risk if category sells well ──
     if category_revenue > 50000000:
-        risk_score = random.randint(15, 30)
+        risk_score = _dr(22, 10, 14)
     elif category_revenue > 10000000:
-        risk_score = random.randint(25, 45)
+        risk_score = _dr(35, 12, 15)
     else:
-        risk_score = random.randint(40, 60)
+        risk_score = _dr(50, 15, 16)
 
     # ── Overall: weighted average ──
     overall = int(
@@ -369,11 +382,12 @@ def _fallback_scoring(quantity: int, unit_price: float, db_context: dict | None 
         profit_score * 0.2 +
         (100 - risk_score) * 0.1
     )
+    overall = max(10, min(95, overall))
 
     # Recommendation
     if overall >= 70:
         recommendation = "approve"
-    elif overall >= 50:
+    elif overall >= 45:
         recommendation = "review"
     else:
         recommendation = "reject"
@@ -390,8 +404,18 @@ def _fallback_scoring(quantity: int, unit_price: float, db_context: dict | None 
         reasons.append("فصل مناسب برای فروش")
     if order_count > 10:
         reasons.append(f"تقاضای مکرر ({order_count} سفارش)")
+    if profit_score >= 65:
+        reasons.append("حاشیه سود مناسب")
     if not reasons:
         reasons.append("تحلیل بر اساس داده‌های موجود فروشگاه")
+
+    risk_factors = []
+    if risk_score > 50:
+        risk_factors.append("ریسک بالا — داده‌های فروش کافی نیست")
+    if category_quantity == 0:
+        risk_factors.append("دسته‌بندی محصول نامشخص یا بدون سابقه فروش")
+    if not risk_factors:
+        risk_factors = ["تحلیل بدون هوش مصنوعی — با کلید API دقت بالاتر"]
 
     return {
         "riskScore": float(risk_score),
@@ -402,10 +426,10 @@ def _fallback_scoring(quantity: int, unit_price: float, db_context: dict | None 
         "overallScore": float(overall),
         "recommendation": recommendation,
         "reasoning": " — ".join(reasons),
-        "riskFactors": ["تحلیل بدون هوش مصنوعی — با کلید API دقت بالاتر"] if overall < 70 else [],
+        "riskFactors": risk_factors,
         "opportunities": reasons,
-        "suggestedQuantity": max(quantity, 10),
-        "estimatedMonthlyRevenue": round(estimated_revenue, 2),
+        "suggestedQuantity": max(quantity, 10) if quantity > 0 else 10,
+        "estimatedMonthlyRevenue": round(estimated_revenue, 2) if estimated_revenue > 0 else 0,
         "breakEvenMonths": break_even,
         "marketInsight": f"بر اساس داده‌های دسته: {category_quantity} واحد فروخته، درآمد {category_revenue:,.0f} تومان",
     }
@@ -591,29 +615,32 @@ async def create_analysis(request: Request, db: Session = Depends(get_db)):
 
     # Step d: Call LLM for analysis
     llm_available = get_client() is not None
-    fallback = _fallback_scoring(quantity, unit_price, db_context)
+    fallback = _fallback_scoring(quantity, unit_price, db_context, product_name)
 
     if llm_available:
         try:
             prompt = _build_analysis_prompt(
                 product_name, category, quantity, unit_price, db_context, web_summary
             )
-            logger.info(f"Sending analysis request to LLM for '{product_name}'")
+            logger.info(f"Sending analysis request to LLM for '{product_name}' (cat={category}, qty={quantity}, price={unit_price})")
             llm_response = await chat_completion(
                 messages=prompt,
-                temperature=0.4,
+                temperature=0.5,  # Slightly higher for more varied scores
                 max_tokens=2048,
             )
             if llm_response:
-                logger.info(f"LLM response received for '{product_name}': {llm_response[:200]}...")
+                logger.info(f"LLM response for '{product_name}': {llm_response[:300]}...")
             else:
-                logger.warning(f"LLM returned empty response for '{product_name}'")
+                logger.warning(f"LLM returned empty response for '{product_name}', using fallback")
             scores = _parse_llm_response(llm_response, fallback)
+            logger.info(f"Final scores for '{product_name}': overall={scores.get('overallScore')}, source={'LLM' if llm_response else 'fallback'}")
         except Exception as e:
             logger.error(f"LLM analysis failed for '{product_name}': {e}", exc_info=True)
             scores = fallback
+            logger.info(f"Using fallback scores for '{product_name}': overall={fallback.get('overallScore')}")
     else:
         scores = fallback
+        logger.info(f"LLM not available, using fallback scores for '{product_name}': overall={fallback.get('overallScore')}")
 
     # Build JSON data fields for storage
     market_data = json.dumps({

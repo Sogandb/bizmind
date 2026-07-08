@@ -395,6 +395,32 @@ def _execute_tool(tool_name: str, arguments: dict, db) -> str:
 
 # ─── Phase 8-10: Generation, Verification, Reflection ────
 
+# ─── Persian text post-processing ──────────────────────────
+
+def _to_persian_digits(text: str) -> str:
+    """Convert Arabic-Indic and Western digits to Persian digits."""
+    persian = '۰۱۲۳۴۵۶۷۸۹'
+    arabic = '٠١٢٣٤٥٦٧٨٩'
+    western = '0123456789'
+    result = text
+    for i in range(10):
+        result = result.replace(western[i], persian[i])
+        result = result.replace(arabic[i], persian[i])
+    return result
+
+
+def _clean_response(text: str) -> str:
+    """Post-process LLM response: fix digits, remove stray English."""
+    if not text:
+        return text
+    text = _to_persian_digits(text)
+    # Remove common stray English phrases that LLMs sometimes emit
+    for phrase in ["Here's", "Here is", "I'll", "I will", "Let me", "Sure,", "Of course,"]:
+        if phrase in text:
+            text = text.replace(phrase, "")
+    return text.strip()
+
+
 SYSTEM_PROMPT = """تو BizMind هستی — دستیار هوشمند فروشگاه نهاده‌های کشاورزی ایران.
 
 قوانین مهم:
@@ -446,12 +472,18 @@ async def chat_stream(request: Request, body: ChatRequest):
     pipeline_start = time.time()
     try:
         # Phase 3: Dynamic context
+        yield sse_event("thinking", {"step": "بارگذاری اطلاعات فروشگاه", "phase": "context"})
         store_context = get_store_context(db)
         current_date = datetime.now().strftime("%Y/%m/%d %H:%M")
 
-        # Phase 4: Use frontend-provided history (no server-side memory management needed)
         # Phase 5: RAG retrieval
-        rag_results = rag_search(user_message, top_k=5)
+        yield sse_event("thinking", {"step": "جستجو در دانش محصولات", "phase": "rag_retrieve"})
+        try:
+            rag_results = rag_search(user_message, top_k=5)
+        except Exception as rag_err:
+            logger.error(f"RAG search failed: {rag_err}")
+            rag_results = []
+
         if rag_results:
             yield sse_event("retrieval", {
                 "products": [{
@@ -479,36 +511,48 @@ async def chat_stream(request: Request, body: ChatRequest):
 
         # Phase 6 & 7: Intent classification + Tool execution via LLM
         tool_context = ""
-        if get_client():
-            tool_messages = [
-                {"role": "system", "content": "بر اساس سوال کاربر، مشخص کن کدوم ابزار باید فراخوانی بشه. فقط نام ابزار و پارامترها رو برگردون."},
-                {"role": "user", "content": user_message},
-            ]
+        llm_available = get_client() is not None
 
-            from services.llm import chat_completion_with_tools
-            tool_response = await chat_completion_with_tools(tool_messages, TOOLS, temperature=0.1)
+        if llm_available:
+            yield sse_event("thinking", {"step": "تحلیل منظور و انتخاب ابزار", "phase": "intent"})
+            try:
+                tool_messages = [
+                    {"role": "system", "content": "بر اساس سوال کاربر، مشخص کن کدوم ابزار باید فراخوانی بشه. فقط نام ابزار و پارامترها رو برگردون."},
+                    {"role": "user", "content": user_message},
+                ]
 
-            if tool_response and tool_response.get("tool_calls"):
-                for tc in tool_response["tool_calls"]:
-                    func = tc["function"]
-                    tool_name = func["name"]
-                    try:
-                        args = json.loads(func["arguments"])
-                    except json.JSONDecodeError:
-                        args = {}
+                from services.llm import chat_completion_with_tools
+                tool_response = await chat_completion_with_tools(tool_messages, TOOLS, temperature=0.1)
 
-                    yield sse_event("thinking", {"step": f"فراخوانی ابزار: {tool_name}", "phase": "tool_execution"})
-                    start_time = time.time()
+                if tool_response and tool_response.get("tool_calls"):
+                    for tc in tool_response["tool_calls"]:
+                        func = tc["function"]
+                        tool_name = func["name"]
+                        try:
+                            args = json.loads(func["arguments"])
+                        except json.JSONDecodeError:
+                            args = {}
 
-                    result = _execute_tool(tool_name, args, db)
-                    duration = int((time.time() - start_time) * 1000)
+                        yield sse_event("thinking", {"step": f"فراخوانی ابزار: {tool_name}", "phase": "tool_execution"})
+                        start_time = time.time()
 
-                    yield sse_event("tool_call", {
-                        "tool": tool_name,
-                        "result": result,
-                        "duration": duration,
-                    })
-                    tool_context += f"\n\n[نتیجه ابزار {tool_name}]:\n{result}"
+                        try:
+                            result = _execute_tool(tool_name, args, db)
+                        except Exception as tool_err:
+                            logger.error(f"Tool {tool_name} execution error: {tool_err}")
+                            result = f"خطا در اجرای ابزار: {str(tool_err)}"
+
+                        duration = int((time.time() - start_time) * 1000)
+
+                        yield sse_event("tool_call", {
+                            "tool": tool_name,
+                            "result": result,
+                            "duration": duration,
+                        })
+                        tool_context += f"\n\n[نتیجه ابزار {tool_name}]:\n{result}"
+            except Exception as tool_phase_err:
+                logger.error(f"Tool calling phase failed: {tool_phase_err}")
+                # Continue without tool results — generation can still work
 
         # Phase 8: Grounded generation with streaming
         yield sse_event("thinking", {"step": "تولید پاسخ هوشمند", "phase": "generation"})
@@ -538,7 +582,7 @@ async def chat_stream(request: Request, body: ChatRequest):
         # Stream the response
         full_response = ""
         try:
-            if get_client():
+            if llm_available:
                 async for chunk in chat_completion_stream(llm_messages):
                     if chunk:
                         full_response += chunk
@@ -548,65 +592,70 @@ async def chat_stream(request: Request, body: ChatRequest):
 
         # If LLM stream produced nothing (bad key, error, etc.), send fallback
         if not full_response:
-            logger.info("LLM produced no response, sending fallback message")
-            fallback = "متأسفانه مدل زبانی در دسترس نیست. لطفاً یک کلید API معتبر Groq در فایل `.env` تنظیم کنید."
+            logger.warning("LLM produced no response, sending fallback message")
+            if not llm_available:
+                fallback = "متأسفانه مدل زبانی در دسترس نیست. لطفاً یک کلید API معتبر Groq در فایل `.env` تنظیم کنید."
+            else:
+                fallback = "متأسفانه پاسخی تولید نشد. لطفاً دوباره تلاش کنید یا سوال خود را تغییر دهید."
             full_response = fallback
             yield sse_event("content", {"content": fallback})
-        else:
-            # Send done event with response time info
-            pass
 
         # Phase 9: Post-generation verification
         if rag_results and full_response:
             yield sse_event("thinking", {"step": "بررسی صحت پاسخ", "phase": "verification"})
 
-            # Check if mentioned product names exist in our KB
-            all_product_names = rag_engine.get_all_product_names()
-            mentioned_products = []
-            for pname in all_product_names:
-                if pname in full_response:
-                    mentioned_products.append(pname)
+            try:
+                all_product_names = rag_engine.get_all_product_names()
+                mentioned_products = []
+                for pname in all_product_names:
+                    if pname in full_response:
+                        mentioned_products.append(pname)
 
-            if mentioned_products:
-                yield sse_event("verification_passed", {
-                    "checkedProducts": mentioned_products,
-                    "allValid": True,
-                })
-            else:
-                yield sse_event("verification_passed", {
-                    "checkedProducts": [],
-                    "allValid": True,
-                })
+                if mentioned_products:
+                    yield sse_event("verification_passed", {
+                        "checkedProducts": mentioned_products,
+                        "allValid": True,
+                    })
+                else:
+                    yield sse_event("verification_passed", {
+                        "checkedProducts": [],
+                        "allValid": True,
+                    })
+            except Exception as ver_err:
+                logger.error(f"Verification phase failed: {ver_err}")
 
-        # Phase 10: Self-Reflection (5D scoring)
-        if full_response and get_client():
-            yield sse_event("thinking", {"step": "ارزیابی کیفیت پاسخ", "phase": "reflection"})
+        # Phase 10: Self-Reflection (5D scoring) — skip if LLM unavailable
+        if full_response and llm_available:
+            try:
+                yield sse_event("thinking", {"step": "ارزیابی کیفیت پاسخ", "phase": "reflection"})
 
-            reflection_prompt = f"""ارزیابی کیفیت این پاسخ چت‌بات فروشگاه کشاورزی.
+                reflection_prompt = f"""ارزیابی کیفیت این پاسخ چت‌بات فروشگاه کشاورزی.
 سوال: {user_message}
 پاسخ: {full_response}
 
 به این ۵ بعد امتیاز بده (۰ تا ۱۰۰) و فقط JSON بده:
 {{"accuracy": <number>, "relevance": <number>, "completeness": <number>, "helpfulness": <number>, "grounding": <number>}}"""
 
-            reflection_result = await chat_completion(
-                messages=[
-                    {"role": "system", "content": "فقط JSON خروجی بده. هیچ چیز دیگری."},
-                    {"role": "user", "content": reflection_prompt},
-                ],
-                temperature=0.1,
-                max_tokens=100,
-            )
+                reflection_result = await chat_completion(
+                    messages=[
+                        {"role": "system", "content": "فقط JSON خروجی بده. هیچ چیز دیگری."},
+                        {"role": "user", "content": reflection_prompt},
+                    ],
+                    temperature=0.1,
+                    max_tokens=100,
+                )
 
-            if reflection_result:
-                try:
-                    # Parse JSON from possible markdown code blocks
-                    json_match = re.search(r'\{[^}]+\}', reflection_result, re.DOTALL)
-                    if json_match:
-                        scores = json.loads(json_match.group())
-                        yield sse_event("reflection", scores)
-                except (json.JSONDecodeError, KeyError):
-                    pass  # Skip reflection if parsing fails
+                if reflection_result:
+                    try:
+                        # Parse JSON from possible markdown code blocks
+                        json_match = re.search(r'\{[^}]+\}', reflection_result, re.DOTALL)
+                        if json_match:
+                            scores = json.loads(json_match.group())
+                            yield sse_event("reflection", scores)
+                    except (json.JSONDecodeError, KeyError):
+                        pass  # Skip reflection if parsing fails
+            except Exception as ref_err:
+                logger.error(f"Reflection phase failed: {ref_err}")
 
         # Done
         yield sse_event("done", {"responseTimeMs": int((time.time() - pipeline_start) * 1000) if pipeline_start else 0})
